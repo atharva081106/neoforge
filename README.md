@@ -50,7 +50,8 @@ flowchart TD
 7. **Multi-Objective Selection & Pareto Frontier (`domain/selection.py`):** Hard constraint gating (infeasible candidates never selected), primary metric maximization/minimization, tiebreakers, and non-dominated Pareto frontier trade-off analysis.
 8. **Bounded LangGraph Agentic Experimentation (`agent/`):** Natural-language objective parser (`interpret_objective_text`), read-only validation/profile tool sandbox (`AgentToolBox`), deterministic proposal validation gate (`validator.py`), `EvidenceHeuristicPlanner` (zero external API keys) and optional `OpenAICompatiblePlanner` (`D-026`).
 9. **Versioned Artifact Registry & Deployment Packaging (`storage/registry.py`, `ml/inference.py`):** `STAGING` / `PRODUCTION` / `ARCHIVED` registry stages, pre-registration & pre-promotion `hmac.compare_digest` SHA-256 verification loaded into memory (`BytesIO` / in-memory ORT session), zero-retrain rollback, strict `FeatureFieldSpec` schema validation, and standalone runnable bundle export (`deployment_manifest.json` + `serve_predict.py`).
-10. **FastAPI Service & React/TypeScript Workbench (`api/`, `frontend/`):** Localhost HTTP/OpenAPI service, single-worker background suite queue, and 5-panel interactive React + TypeScript telemetry workbench (`Launch & Interpret`, `Suites & Pareto`, `Data & Diagnostics`, `Benchmarks & Agent Trace`, `Registry & Inference`).
+10. **FastAPI Service & React/TypeScript Workbench (`api/`, `frontend/`):** Localhost HTTP/OpenAPI service, single-worker background suite queue, and 4-step scroll-free React + TypeScript cockpit (`1 Run`, `2 Results`, `3 Analysis`, `4 Deploy`) with CSV upload, schema auto-detection, live elapsed job timers, suite deletion, and runtime planner selection (`Local heuristic` / OpenAI-compatible & NVIDIA NIM `.env` integration).
+11. **Cloud Deployment (`Dockerfile`, `render.yaml`, `worker/index.js`):** Multi-stage Python 3.11 + Node 22 Docker image (`render.yaml` Blueprint for Render Free) plus a Cloudflare Worker + Workers Static Assets proxy (`worker/index.js`) serving the UI at the edge and streaming `/api/*` to `BACKEND_ORIGIN`.
 
 ---
 
@@ -135,6 +136,13 @@ Pop-Location
 .\.venv\Scripts\pytest.exe -v
 Push-Location frontend; npm run build; Pop-Location
 ```
+
+---
+
+## Free Cloud Deployment (Cloudflare Workers + Render)
+
+- **Edge UI + Proxy (`worker/index.js`):** Deployed to Cloudflare Workers (`neuroforge.atharvawani.workers.dev`) using Workers Static Assets for `frontend/dist` and an `/api/*` streaming proxy to `BACKEND_ORIGIN`.
+- **Python Backend (`Dockerfile`, `.dockerignore`, `render.yaml`):** Connect this repository on [Render](https://dashboard.render.com) as a **Free Web Service (Blueprint / Docker)**, set `NEUROFORGE_LLM_API_KEY`, then set `BACKEND_ORIGIN` on the Cloudflare Worker to your `https://<service>.onrender.com` URL.
 
 ---
 

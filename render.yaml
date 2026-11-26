@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: neuroforge-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: NEUROFORGE_LLM_API_KEY
+        sync: false
+      - key: NEUROFORGE_LLM_BASE_URL
+        value: https://integrate.api.nvidia.com/v1
+      - key: NEUROFORGE_LLM_MODEL
+        value: nvidia/nemotron-3.5-bolt-e4b

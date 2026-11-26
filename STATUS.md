@@ -3,7 +3,7 @@
 **Status:** Phases 0–11 Complete, Independently Audited & Accepted  
 **Implementation:** Phases 1–11 complete, independently audited, and verified  
 **Current gate:** Final Acceptance Audit complete (D-001 through D-028 satisfied)  
-**Last verified commit:** `df65b5c` (plus security hardening, CSV upload/schema endpoints, scroll-free monochrome cockpit UI, suite deletion, and local `.env` / NVIDIA NIM `OpenAICompatiblePlanner` integration)
+**Last verified commit:** `f0760a9` (plus Cloudflare Workers Static Assets + `/api/*` proxy, `Dockerfile`, `.dockerignore`, `render.yaml`, and README deployment updates)
 
 ## Post-Acceptance Hardening & UI Enhancement
 
@@ -21,6 +21,9 @@
 - **NVIDIA NIM & Local `.env` LLM Integration (`nvidia/nemotron-3.5-bolt-e4b`):**
   - Added `load_local_dotenv` in `neuroforge.agent` (allowlisting `NEUROFORGE_LLM_API_KEY`, `NEUROFORGE_LLM_BASE_URL`, and `NEUROFORGE_LLM_MODEL`, rejecting symlinks, and isolated from `pytest`), wired env resolution into `OpenAICompatiblePlanner` and `run_agentic_planning_loop`, exposed safe non-secret `llm_configured` and `llm_model` fields on `/api/health`, and added automatic + manual planner selection in `1 Run`.
   - Populated gitignored `.env` for NVIDIA NIM (`https://integrate.api.nvidia.com/v1`, `nvidia/nemotron-3.5-bolt-e4b`) and documented placeholder environment variables in `.env.example`.
+- **Free Cloud Deployment (Cloudflare Workers Edge + Render Docker Blueprint):**
+  - Added [`worker/index.js`](worker/index.js), [`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore), and [`render.yaml`](render.yaml) (multi-stage Node 22 + Python 3.11 Docker image for Render Free + streaming `/api/*` Cloudflare Worker with edge CSP security headers and observability).
+  - Deployed static frontend assets and Worker `neuroforge` cleanly to `https://neuroforge.atharvawani.workers.dev`.
 
 ## Current Vision
 
