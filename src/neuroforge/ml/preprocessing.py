@@ -110,6 +110,13 @@ def build_preprocessor(model_family: str, X_train: pd.DataFrame) -> Preprocessor
     if any(not isinstance(col, str) for col in X_train.columns):
         raise TrainingError("All feature column names in X_train must be strings.")
 
+    all_missing_cols = [col for col in X_train.columns if bool(X_train[col].isna().all())]
+    if all_missing_cols:
+        raise TrainingError(
+            f"Feature column(s) {all_missing_cols} contain only missing values in X_train; "
+            "NeuroForge refuses to silently drop columns during preprocessing."
+        )
+
     numeric_columns, boolean_columns, categorical_columns = _classify_feature_columns(X_train)
     numeric_and_bool_columns = numeric_columns + boolean_columns
 
@@ -195,7 +202,9 @@ def build_preprocessor(model_family: str, X_train: pd.DataFrame) -> Preprocessor
                             max_categories=HGB_MAX_CATEGORIES,
                             handle_unknown="use_encoded_value",
                             unknown_value=-1,
-                            encoded_missing_value=-2,
+                            # Preserve missing values as np.nan so HGB routes them to its native
+                            # missing bin without exceeding max_bins=255 on 254-category columns.
+                            encoded_missing_value=np.nan,
                         ),
                     ),
                 ]

@@ -125,7 +125,9 @@ def test_hgb_records_exact_categorical_output_indices_and_preserves_nan() -> Non
     transformed = spec.transformer.fit_transform(X)
     assert transformed.shape == (8, 5)
     assert np.isnan(transformed[1, 0])  # Native NaN preserved in numeric passthrough.
-    assert transformed[1, 3] == -2.0  # Missing categorical encoded as -2.
+    assert np.isnan(
+        transformed[1, 3]
+    )  # Missing categorical preserved as np.nan for HGB native bin.
 
     result = train_baseline_model("hist_gradient_boosting", X, y, seed=42, n_jobs=1)
     model = result.pipeline.named_steps["model"]
@@ -219,6 +221,33 @@ def test_high_cardinality_categoricals_are_bounded_cleanly() -> None:
     hgb_result = train_baseline_model("hist_gradient_boosting", X, y, seed=42, n_jobs=1)
     probs = predict_positive_probabilities(hgb_result.pipeline, X.iloc[:10])
     assert len(probs) == 10
+
+
+def test_hgb_high_cardinality_with_missing_and_unseen_values_succeeds() -> None:
+    # Regression test for MAJOR-1: >= 254 distinct categories PLUS missing values in X_train
+    # and unseen categories at inference time must not exceed HGB max_bins=255.
+    n_rows = 320
+    cats = pd.Series(
+        [f"cat_{i}" for i in range(280)] + [None, np.nan] + [f"cat_{i}" for i in range(38)],
+        dtype=object,
+    )
+    X_train = pd.DataFrame({"num": np.linspace(0.0, 1.0, n_rows), "high_card": cats})
+    y_train = pd.Series([i % 2 for i in range(n_rows)])
+
+    result = train_baseline_model("hist_gradient_boosting", X_train, y_train, seed=42, n_jobs=1)
+    X_val = pd.DataFrame(
+        {"num": [0.1, np.nan, 0.9], "high_card": ["cat_0", np.nan, "brand_new_unseen"]}
+    )
+    probs = predict_positive_probabilities(result.pipeline, X_val)
+    assert len(probs) == 3
+    assert all(0.0 <= p <= 1.0 for p in probs)
+
+
+@pytest.mark.parametrize("model_family", SUPPORTED_MODEL_FAMILIES)
+def test_all_missing_feature_column_raises_training_error(model_family: str) -> None:
+    X = pd.DataFrame({"valid": [1.0, 2.0, 3.0, 4.0], "all_nan": [np.nan, np.nan, np.nan, np.nan]})
+    with pytest.raises(TrainingError, match="only missing values"):
+        build_preprocessor(model_family, X)
 
 
 def test_split_before_fit_isolation_excludes_validation_outliers() -> None:

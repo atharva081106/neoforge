@@ -4,6 +4,8 @@ import contextlib
 import hashlib
 import hmac
 import importlib.metadata
+import io
+import json
 import os
 import platform
 import tempfile
@@ -185,18 +187,20 @@ def load_verified_model_artifact(experiment_dir: Path, manifest: ArtifactManifes
         )
 
     try:
-        actual_sha256, hashed_size = _compute_file_sha256_and_size(artifact_path)
+        artifact_bytes = artifact_path.read_bytes()
     except OSError as exc:
         raise ArtifactIntegrityError(
             f"Failed to read model artifact '{artifact_path}' for verification: {exc}"
         ) from exc
 
+    hashed_size = len(artifact_bytes)
     if hashed_size != manifest.size_bytes:
         raise ArtifactIntegrityError(
-            f"Artifact size changed during verification for '{artifact_path}': "
+            f"Artifact size mismatch during verification for '{artifact_path}': "
             f"expected {manifest.size_bytes} bytes, read {hashed_size} bytes."
         )
 
+    actual_sha256 = hashlib.sha256(artifact_bytes).hexdigest()
     if not hmac.compare_digest(actual_sha256.lower(), manifest.sha256.lower()):
         raise ArtifactIntegrityError(
             f"Artifact SHA-256 mismatch for '{artifact_path}': "
@@ -204,8 +208,21 @@ def load_verified_model_artifact(experiment_dir: Path, manifest: ArtifactManifes
         )
 
     try:
-        return joblib.load(artifact_path)
+        return joblib.load(io.BytesIO(artifact_bytes))
     except Exception as exc:
         raise ArtifactIntegrityError(
             f"Failed to deserialize verified artifact '{artifact_path}': {exc}"
+        ) from exc
+
+
+def load_artifact_manifest(experiment_dir: Path) -> ArtifactManifest:
+    """Load and validate artifact_manifest.json from an experiment directory."""
+    manifest_path = Path(experiment_dir) / "artifact_manifest.json"
+    try:
+        raw_text = manifest_path.read_text(encoding="utf-8")
+        payload = json.loads(raw_text)
+        return ArtifactManifest.model_validate(payload)
+    except (OSError, json.JSONDecodeError, ValidationError, ValueError) as exc:
+        raise ArtifactIntegrityError(
+            f"Failed to load artifact manifest '{manifest_path}': {exc}"
         ) from exc

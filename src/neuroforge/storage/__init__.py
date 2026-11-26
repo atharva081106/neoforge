@@ -2,6 +2,7 @@
 
 from neuroforge.storage.artifacts import (
     collect_package_versions,
+    load_artifact_manifest,
     load_verified_model_artifact,
     save_model_artifact,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "atomic_write_json",
     "atomic_write_text",
     "collect_package_versions",
+    "load_artifact_manifest",
     "load_experiment_record",
     "load_suite_summary",
     "load_verified_model_artifact",

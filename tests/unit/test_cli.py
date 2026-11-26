@@ -1,11 +1,65 @@
-"""CLI smoke tests for NeuroForge Step 1 foundation."""
+"""CLI tests for NeuroForge commands and Phase 1 execution workflow."""
 
+import shutil
+from pathlib import Path
+
+import yaml
 from typer.testing import CliRunner
 
 from neuroforge import __version__
 from neuroforge.cli import app
+from neuroforge.storage import load_suite_summary
 
 runner = CliRunner()
+FIXTURE_CSV = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_churn.csv"
+
+
+def _write_sample_config(
+    target_path: Path,
+    *,
+    dataset_path: str,
+    strategy: str = "stratified_random",
+    acknowledge_iid: bool = True,
+    constraint_metric: str = "precision",
+    constraint_threshold: float = 0.70,
+) -> None:
+    payload = {
+        "schema_version": "1.0",
+        "dataset": {
+            "path": dataset_path,
+            "target": "churn",
+            "positive_class": "yes",
+        },
+        "split": {
+            "strategy": strategy,
+            "train_ratio": 0.70,
+            "val_ratio": 0.15,
+            "test_ratio": 0.15,
+            "seed": 42,
+            "acknowledge_iid": acknowledge_iid,
+        },
+        "objective": {
+            "metric": "recall",
+            "direction": "maximize",
+            "threshold": 0.5,
+            "constraints": [
+                {
+                    "metric": constraint_metric,
+                    "operator": ">=",
+                    "threshold": constraint_threshold,
+                    "evaluation_split": "validation",
+                }
+            ],
+        },
+        "execution": {
+            "models": ["logistic_regression", "random_forest"],
+            "seed": 42,
+            "concurrency": 1,
+            "n_jobs": 1,
+            "output_dir": "runs",
+        },
+    }
+    target_path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
 
 
 def test_cli_version() -> None:
@@ -22,6 +76,126 @@ def test_cli_help() -> None:
     assert "version" in result.stdout
 
 
-def test_cli_run_stub_exits_nonzero_until_engine_implemented() -> None:
-    result = runner.invoke(app, ["run", "--data", "dummy.csv", "--config", "dummy.yaml"])
-    assert result.exit_code == 2
+def test_cli_run_missing_config_exits_nonzero(tmp_path: Path) -> None:
+    missing_cfg = tmp_path / "does_not_exist.yaml"
+    result = runner.invoke(app, ["run", "--config", str(missing_cfg)])
+    assert result.exit_code == 1
+    assert "not found" in result.output.lower()
+
+
+def test_cli_run_config_directory_exits_nonzero(tmp_path: Path) -> None:
+    result = runner.invoke(app, ["run", "--config", str(tmp_path)])
+    assert result.exit_code == 1
+    assert "not a regular file" in result.output.lower()
+
+
+def test_cli_run_invalid_yaml_and_policy_exit_nonzero(tmp_path: Path) -> None:
+    bad_yaml = tmp_path / "bad_syntax.yaml"
+    bad_yaml.write_text("schema_version: [unclosed", encoding="utf-8")
+    res_yaml = runner.invoke(app, ["run", "--config", str(bad_yaml)])
+    assert res_yaml.exit_code == 1
+    assert "ConfigValidationError" in res_yaml.output
+
+    temporal_cfg = tmp_path / "temporal.yaml"
+    _write_sample_config(temporal_cfg, dataset_path="unused.csv", strategy="temporal")
+    res_temporal = runner.invoke(app, ["run", "--config", str(temporal_cfg)])
+    assert res_temporal.exit_code == 1
+    assert "ConfigValidationError" in res_temporal.output
+
+    latency_cfg = tmp_path / "latency.yaml"
+    _write_sample_config(
+        latency_cfg,
+        dataset_path="unused.csv",
+        constraint_metric="p95_inference_latency_ms",
+    )
+    res_latency = runner.invoke(app, ["run", "--config", str(latency_cfg)])
+    assert res_latency.exit_code == 1
+    assert "ConfigValidationError" in res_latency.output
+
+
+def test_cli_run_with_explicit_data_and_output_dir(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "run.yaml"
+    out_dir = tmp_path / "custom_runs"
+    _write_sample_config(cfg_path, dataset_path="ignored_when_data_flag_given.csv")
+
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--config",
+            str(cfg_path),
+            "--data",
+            str(FIXTURE_CSV),
+            "--output-dir",
+            str(out_dir),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Suite ID:" in result.output
+    assert "Dataset SHA-256:" in result.output
+    assert "Final Test Evaluation" in result.output
+    assert "Artifact Trust Notice:" in result.output
+
+    suite_dirs = list(out_dir.glob("suite_*"))
+    assert len(suite_dirs) == 1
+    summary = load_suite_summary(suite_dirs[0] / "suite_summary.json")
+    assert summary.selection.selected_experiment_id is not None
+    assert summary.final_test_report is not None
+    assert summary.final_test_report.split == "test"
+
+
+def test_cli_run_omitting_data_resolves_relative_to_config_parent(tmp_path: Path) -> None:
+    cfg_dir = tmp_path / "configs"
+    data_dir = cfg_dir / "data"
+    out_dir = tmp_path / "runs"
+    data_dir.mkdir(parents=True)
+    local_csv = data_dir / "churn_copy.csv"
+    shutil.copy2(FIXTURE_CSV, local_csv)
+
+    cfg_path = cfg_dir / "experiment.yaml"
+    _write_sample_config(cfg_path, dataset_path="data/churn_copy.csv")
+
+    result = runner.invoke(
+        app,
+        ["run", "--config", str(cfg_path), "--output-dir", str(out_dir)],
+    )
+    assert result.exit_code == 0, result.output
+    suite_dirs = list(out_dir.glob("suite_*"))
+    assert len(suite_dirs) == 1
+    assert (suite_dirs[0] / "suite_summary.json").is_file()
+
+
+def test_cli_run_missing_data_file_exits_nonzero(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "run.yaml"
+    _write_sample_config(cfg_path, dataset_path="missing.csv")
+
+    result = runner.invoke(
+        app,
+        [
+            "run",
+            "--config",
+            str(cfg_path),
+            "--data",
+            str(tmp_path / "missing_override.csv"),
+        ],
+    )
+    assert result.exit_code == 1
+    assert "DatasetValidationError" in result.output
+
+
+def test_cli_run_no_feasible_candidate_succeeds_and_skips_test(tmp_path: Path) -> None:
+    cfg_path = tmp_path / "infeasible.yaml"
+    out_dir = tmp_path / "runs"
+    _write_sample_config(
+        cfg_path,
+        dataset_path=str(FIXTURE_CSV),
+        constraint_threshold=0.999,
+    )
+
+    result = runner.invoke(
+        app,
+        ["run", "--config", str(cfg_path), "--output-dir", str(out_dir)],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Selected ID:     None" in result.output
+    assert "Final Test Evaluation: skipped" in result.output

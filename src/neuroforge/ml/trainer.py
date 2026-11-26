@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from sklearn.pipeline import Pipeline
+from threadpoolctl import threadpool_limits
 
 from neuroforge.domain.config import SUPPORTED_MODEL_FAMILIES
 from neuroforge.domain.errors import TrainingError
@@ -114,7 +115,8 @@ def train_baseline_model(
         pipeline = Pipeline(steps=[("preprocessor", spec.transformer), ("model", estimator)])
 
         start_time = time.perf_counter()
-        pipeline.fit(X_train, y_values)
+        with threadpool_limits(limits=n_jobs):
+            pipeline.fit(X_train, y_values)
         duration_seconds = max(0.0, time.perf_counter() - start_time)
 
         raw_params = estimator.get_params(deep=False)
