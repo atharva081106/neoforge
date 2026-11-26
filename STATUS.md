@@ -1,44 +1,31 @@
 # NeuroForge — Current Project Status
 
-**Status:** Phase 1 Complete & Verified — Starting Phase 2 (Dataset Intelligence and Validation)  
-**Implementation:** Phase 1 Core ML Execution Engine complete, audited, and verified  
-**Current gate:** Phase 2 — Dataset Intelligence and Validation  
-**Last verified commit:** `aeabeb9` (Phase 1 completion commit immediately following)
+**Status:** Phase 2 Complete & Verified — Starting Phase 3 (Experiment Tracking and Reproducibility)  
+**Implementation:** Phases 1 & 2 complete and verified  
+**Current gate:** Phase 3 — Experiment Tracking and Reproducibility  
+**Last verified commit:** `4d707c4` (Phase 2 commit immediately following)
 
 ## Current Vision
 
 Build an evidence-grounded autonomous ML experimentation and engineering platform. Deterministic components execute, measure, validate, and select. AI agents propose experiments and explain verified evidence.
 
-## Baseline Scope
-
-Initial task: local tabular binary classification (`D-003`).
-
-Active Phase 1 stack (`D-010`, `D-011`, `D-018`):
-- Python 3.11.15 in isolated `uv` `.venv`
-- `scikit-learn==1.7.2`, `pandas==2.3.3`, `numpy==2.4.6`, `pydantic==2.14.4`, `pyyaml==6.0.4`, `joblib==1.6.0`, `typer==0.29.2`, `threadpoolctl==3.8.0`
-- `pytest==9.2.0`, `ruff==0.17.6`
-- Atomic local JSON experiment records + `joblib` artifacts with SHA-256 manifests
-
 ## Completed
 
-### Phase 0 (Committed at `2ede8b2`)
-- Governance and specification documents at repository root; Git initialized (`main`).
-- Isolated Python 3.11.15 `.venv` created via `uv`.
-- Decisions `D-001` through `D-020` accepted in `DECISIONS.md`.
-- Phase 1 spec, architecture, and implementation plan authored under `docs/`.
+### Phase 0 (`2ede8b2`)
+- Governance/spec baseline at repository root, Git (`main`), Python 3.11.15 `.venv` via `uv`, `D-001`–`D-020`.
 
-### Phase 1 — Core ML Execution Engine (Complete & Verified)
-- **Step 1 (`ff206d4`):** `pyproject.toml`, `.venv` packages, CLI skeleton.
-- **Step 2 (`a806428`):** Pure domain layer (`src/neuroforge/domain/`): errors, strict `RunConfig`, lifecycle state machine, pure-Python metrics (`null` + reason for undefined), deterministic constraint evaluator & selector (93 unit tests).
-- **Step 3 (`8f1e7b2`):** Data ingestion, streaming raw-byte SHA-256 fingerprinting, binary target/`positive_class` validation, resource guardrails, stratified 3-way split (`src/neuroforge/data/`, 29 tests).
-- **Step 4 (`aeabeb9`):** Model-specific preprocessing (`logistic_regression`, `random_forest`, `hist_gradient_boosting`), bounded registry, serial trainer, atomic JSON persistence, SHA-256 verified `joblib` artifact store (`src/neuroforge/ml/`, `src/neuroforge/storage/`, 27 tests).
-- **Step 5 & Audit Hardening:** Application orchestrator (`src/neuroforge/app/runner.py`) enforcing `D-017` test-set isolation, full `neuroforge run` CLI, explicitly synthetic fixture (`tests/fixtures/synthetic_churn.csv`), E2E system tests, and independent audit remediation (`encoded_missing_value=np.nan` for HGB 254-cat + NaN safety, explicit rejection of 100%-missing columns, `threadpoolctl` thread bounds, `BytesIO` TOCTOU-free artifact loading, `RUNNING` crash-forensic persistence).
-- **Verification Evidence:** `169 passed in 20.41s`, `ruff check .` passed, `ruff format --check .` clean, live CLI smoke test passed (`exp_003_hist_gradient_boosting` selected, test `pr_auc=0.9322`).
+### Phase 1 — Core ML Execution Engine (`ff206d4`..`4d707c4`)
+- Pure domain layer, CSV ingestion/fingerprinting/validation, 3-way stratified splitting, model-specific pipelines (`logistic_regression`, `random_forest`, `hist_gradient_boosting`), atomic JSON + SHA-256 verified `joblib` persistence, serial runner (`D-017` test protection), CLI `run`, and 169 passing tests.
 
-## Next Task (Phase 2)
+### Phase 2 — Dataset Intelligence and Validation (Verified)
+- `D-021`: Deferred `Pandera` (dynamic CSV profiling implemented directly with Pandas + Pydantic).
+- Pure domain profile models (`src/neuroforge/domain/dataset_profile.py`) separating `VERIFIED_ISSUE`, `STATISTICAL_WARNING`, `HEURISTIC_SUSPICION`, and `UNKNOWN` + explicit `LEAKAGE_LIMITATIONS`.
+- Deterministic profiler (`src/neuroforge/data/profiler.py`) with missingness, duplicate & cross-split row-hash overlap checks, numeric distribution stats (mean/std/quantiles/skewness/IQR outliers), categorical cardinality summaries (no raw row dumps), target imbalance analysis, and split-isolated (`X_train`/`y_train` only) leakage checks.
+- Integrated into `run_experiment_suite` (`dataset_profile.json`) and `neuroforge profile` CLI command.
+- **Verification Evidence:** Full `pytest` suite (unit + integration + system + false-positive + split-isolation tests), `ruff check`, `ruff format`, and live `neuroforge profile` CLI verified.
 
-Implement **Phase 2 — Dataset Intelligence and Validation**:
-- Comprehensive dataset profiling (numeric/categorical/boolean/datetime/missingness, duplicates, constant/quasi-constant features, skewness/outliers/basic numeric stats, cardinality, class imbalance).
-- Structured leakage & data quality risk report clearly separating **Verified Issues**, **Statistical Warnings**, **Heuristic Suspicions**, and **Unknown / Limitations** (never claiming exhaustive leakage detection).
-- CLI integration (`neuroforge profile` + integration into `neuroforge run`).
-- Comprehensive unit & integration tests covering known leakage/quality patterns and false-positive guards.
+## Next Task (Phase 3)
+
+Implement **Phase 3 — Experiment Tracking and Reproducibility**:
+- Persistent SQLite experiment/suite index (`runs/neuroforge.db` or configurable tracking DB) alongside immutable JSON/artifact provenance so experiments and suites are queryable and reconstructable across runs (`ROADMAP.md` Phase 3).
+- Optional MLflow tracking adapter (cleanly guarded behind optional extra / configuration, following Windows SQLite URI rules) + full experiment reconstruction verification and failure tracking.

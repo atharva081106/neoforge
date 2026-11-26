@@ -17,10 +17,12 @@ from neuroforge.data import (
     LoadedDataset,
     create_dataset_split,
     load_and_validate_dataset,
+    profile_dataset,
 )
 from neuroforge.domain import (
     ArtifactIntegrityError,
     ConfigValidationError,
+    DatasetProfileReport,
     ErrorRecord,
     EvaluationReport,
     ExperimentRecord,
@@ -36,6 +38,7 @@ from neuroforge.domain import (
 )
 from neuroforge.ml import predict_positive_probabilities, train_baseline_model
 from neuroforge.storage import (
+    atomic_write_json,
     atomic_write_text,
     collect_package_versions,
     load_verified_model_artifact,
@@ -47,12 +50,13 @@ from neuroforge.storage import (
 
 @dataclass(frozen=True)
 class SuiteExecutionOutput:
-    """Complete verified outputs from executing a Phase 1 experiment suite."""
+    """Complete verified outputs from executing a Phase 1/2 experiment suite."""
 
     suite_dir: Path
     summary: SuiteSummary
     experiments: list[ExperimentRecord]
     warnings: list[str]
+    dataset_profile: DatasetProfileReport
 
 
 def _get_git_commit_hash() -> str | None:
@@ -366,6 +370,12 @@ def run_experiment_suite(
 
     loaded = load_and_validate_dataset(effective_config.dataset, base_dir=dataset_base_dir)
     split = create_dataset_split(loaded, effective_config.split)
+    dataset_profile = profile_dataset(
+        loaded,
+        positive_class_label=str(effective_config.dataset.positive_class),
+        high_cardinality_threshold=effective_config.dataset.high_cardinality_threshold,
+        split=split,
+    )
 
     suite_id = _generate_suite_id()
     suite_dir = resolved_output_dir / suite_id
@@ -374,6 +384,7 @@ def run_experiment_suite(
         sort_keys=False,
     )
     atomic_write_text(suite_dir / "config_snapshot.yaml", config_snapshot_yaml)
+    atomic_write_json(suite_dir / "dataset_profile.json", dataset_profile)
 
     package_versions = collect_package_versions()
     environment = _collect_environment_metadata(package_versions)
@@ -418,4 +429,5 @@ def run_experiment_suite(
         summary=summary,
         experiments=final_records,
         warnings=list(loaded.warnings),
+        dataset_profile=dataset_profile,
     )

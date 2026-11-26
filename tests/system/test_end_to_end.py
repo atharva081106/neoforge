@@ -1,5 +1,6 @@
 """End-to-end Phase 1 system verification tests on synthetic churn fixture."""
 
+import json
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from neuroforge.domain import (
     ArtifactIntegrityError,
     ConstraintSpec,
     DatasetConfig,
+    DatasetProfileReport,
     ExecutionConfig,
     ExperimentStatus,
     ObjectiveConfig,
@@ -95,6 +97,14 @@ def test_end_to_end_suite_artifacts_lifecycle_and_test_evaluation(tmp_path: Path
     assert suite_dir.is_dir()
     assert (suite_dir / "suite_summary.json").is_file()
     assert (suite_dir / "config_snapshot.yaml").is_file()
+    assert (suite_dir / "dataset_profile.json").is_file()
+
+    persisted_profile = DatasetProfileReport.model_validate(
+        json.loads((suite_dir / "dataset_profile.json").read_text(encoding="utf-8"))
+    )
+    assert persisted_profile == output.dataset_profile
+    assert persisted_profile.leakage_assessment.scope == "train_split_and_partition_overlap"
+    assert persisted_profile.cross_split_duplicate_count == 0
 
     snapshot_cfg = load_run_config_from_yaml(
         (suite_dir / "config_snapshot.yaml").read_text(encoding="utf-8")

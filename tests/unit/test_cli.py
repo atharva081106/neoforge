@@ -72,6 +72,7 @@ def test_cli_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "neuroforge" in result.stdout.lower()
+    assert "profile" in result.stdout
     assert "run" in result.stdout
     assert "version" in result.stdout
 
@@ -199,3 +200,57 @@ def test_cli_run_no_feasible_candidate_succeeds_and_skips_test(tmp_path: Path) -
     assert result.exit_code == 0, result.output
     assert "Selected ID:     None" in result.output
     assert "Final Test Evaluation: skipped" in result.output
+
+
+def test_cli_profile_command_outputs_report_and_saves_json(tmp_path: Path) -> None:
+    out_json = tmp_path / "profile_report.json"
+    result = runner.invoke(
+        app,
+        [
+            "profile",
+            "--data",
+            str(FIXTURE_CSV),
+            "--target",
+            "churn",
+            "--positive-class",
+            "yes",
+            "--output",
+            str(out_json),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert "Dataset SHA-256:" in result.output
+    assert "Leakage Scope:   full_dataset_pre_split" in result.output
+    assert "UNOBSERVABLE_LEAKAGE_BLIND_SPOTS" in result.output
+    assert "Limitations:" in result.output
+    assert out_json.is_file()
+
+    # Numeric positive-class parsing (e.g. 0/1 integer CSV target).
+    num_csv = tmp_path / "numeric_target.csv"
+    num_csv.write_text(
+        "f1,f2,label\n" + "\n".join(f"{i * 0.1},{i % 3},{i % 2}" for i in range(30)) + "\n",
+        encoding="utf-8",
+    )
+    num_res = runner.invoke(
+        app,
+        ["profile", "--data", str(num_csv), "--target", "label", "--positive-class", "1"],
+    )
+    assert num_res.exit_code == 0, num_res.output
+    assert "positive_class=1" in num_res.output
+
+
+def test_cli_profile_invalid_target_exits_nonzero(tmp_path: Path) -> None:
+    res = runner.invoke(
+        app,
+        [
+            "profile",
+            "--data",
+            str(FIXTURE_CSV),
+            "--target",
+            "nonexistent",
+            "--positive-class",
+            "yes",
+        ],
+    )
+    assert res.exit_code == 1
+    assert "DatasetValidationError" in res.output

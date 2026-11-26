@@ -162,6 +162,16 @@ This file tracks significant architectural and engineering decisions. Proposed d
 
 **Rationale:** Matches local hardware, simplifies debugging/reproducibility, and prevents premature infrastructure complexity.
 
+## D-021 — Defer Pandera; use deterministic Pandas + Pydantic profiling in Phase 2
+
+**Status:** Accepted (Phase 2)
+
+**Decision:** Implement Phase 2 dataset profiling, statistical analysis, and categorized leakage reporting directly using existing `pandas`, `numpy`, and `pydantic` models rather than adding `pandera` as a dependency.
+
+**Rationale:** Phase 2 profiles arbitrary user-supplied CSV datasets dynamically rather than enforcing a single static compile-time DataFrame schema. Existing `pandas` vectorized operations + strict `pydantic` domain schemas satisfy all Phase 2 requirements with zero new dependencies (`AGENTS.md` §12, `ENGINEERING_STANDARDS.md` §11).
+
+**Revisit trigger:** If a future phase introduces fixed multi-table relational pipeline contracts where declarative `pandera.DataFrameSchema` reuse across modules reduces code.
+
 ## Decision Template
 
 ### ID / Title
