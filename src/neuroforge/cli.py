@@ -1018,3 +1018,7 @@ def serve_cmd(
         frontend_dist_dir=frontend_dist,
     )
     uvicorn.run(api_app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    app()

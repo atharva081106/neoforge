@@ -963,12 +963,12 @@ def _load_experiment_context(
     suite_path = Path(suite_dir).resolve()
     if not suite_path.is_dir():
         raise PersistenceError(f"Suite directory not found: '{suite_path}'.")
+    clean_exp_id = experiment_id.strip() if isinstance(experiment_id, str) else ""
     if (
-        not isinstance(experiment_id, str)
-        or not experiment_id.strip()
-        or "/" in experiment_id
-        or "\\" in experiment_id
-        or ".." in experiment_id
+        not clean_exp_id
+        or clean_exp_id in {".", ".."}
+        or any(token in clean_exp_id for token in ("/", "\\", ":", "\x00"))
+        or ".." in clean_exp_id
     ):
         raise PersistenceError(f"Invalid experiment_id: {experiment_id!r}.")
 
@@ -977,7 +977,9 @@ def _load_experiment_context(
         raise PersistenceError(f"Missing config_snapshot.yaml in '{suite_path}'.")
     run_config = load_run_config_from_yaml(cfg_path.read_text(encoding="utf-8"))
 
-    exp_dir = suite_path / "experiments" / experiment_id
+    exp_dir = (suite_path / "experiments" / clean_exp_id).resolve()
+    if not exp_dir.is_relative_to(suite_path):
+        raise PersistenceError(f"Experiment path '{exp_dir}' escapes suite directory.")
     record = load_experiment_record(exp_dir / "experiment.json")
     if record.artifact_manifest is None:
         raise PersistenceError(

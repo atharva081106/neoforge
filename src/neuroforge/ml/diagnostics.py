@@ -666,6 +666,10 @@ def tune_validation_threshold(
 
     base_threshold = float(objective.threshold)
     candidate_thresholds = sorted({*_THRESHOLD_GRID, base_threshold})
+    # Benchmark constraints (latency/size/memory) are threshold-invariant and evaluated later.
+    validation_constraints = [
+        spec for spec in objective.constraints if spec.evaluation_split == "validation"
+    ]
 
     sweep_points: list[ThresholdPoint] = []
     reports_by_threshold: dict[float, EvaluationReport] = {}
@@ -679,7 +683,7 @@ def tune_validation_threshold(
             positive_class=positive_class,
             threshold=threshold,
         )
-        constraint_evals = evaluate_constraints(report, objective.constraints)
+        constraint_evals = evaluate_constraints(report, validation_constraints)
         feasible = all(item.passed for item in constraint_evals)
 
         reports_by_threshold[threshold] = report

@@ -358,3 +358,43 @@ def test_build_validation_diagnostics_single_class_y_val_edge_case() -> None:
         slice_item.recall is None and slice_item.f1 is None
         for slice_item in report.subgroup_metrics
     )
+
+
+def test_threshold_tuning_ignores_operational_benchmark_constraints() -> None:
+    """Validation threshold sweeps must ignore threshold-invariant benchmark constraints."""
+    from neuroforge.domain.config import ConstraintSpec
+    from neuroforge.ml.diagnostics import tune_validation_threshold
+
+    y_val_bin = [0, 0, 0, 0, 0, 1, 1, 1, 1, 1]
+    y_val_prob = [0.05, 0.12, 0.22, 0.35, 0.78, 0.18, 0.42, 0.61, 0.85, 0.92]
+    objective = ObjectiveConfig(
+        metric="recall",
+        direction="maximize",
+        threshold=0.5,
+        tune_threshold=True,
+        constraints=[
+            ConstraintSpec(
+                metric="precision",
+                operator=">=",
+                threshold=0.75,
+                evaluation_split="validation",
+            ),
+            ConstraintSpec(
+                metric="p95_inference_latency_ms",
+                operator="<=",
+                threshold=50.0,
+                evaluation_split="benchmark",
+            ),
+        ],
+    )
+    selected_t, rec_t, best_rep, sweep = tune_validation_threshold(
+        y_val_bin,
+        y_val_prob,
+        objective=objective,
+        positive_class="yes",
+    )
+    assert rec_t is not None
+    assert any(pt.feasible for pt in sweep)
+    assert selected_t <= 0.45
+    assert best_rep.metrics["recall"].value is not None
+    assert best_rep.metrics["recall"].value >= 0.8

@@ -68,6 +68,27 @@ def test_api_health_datasets_profile_and_interpret(tmp_path: Path) -> None:
         )
         assert escape.status_code == 400
 
+        # Non-CSV and dot-files inside workspace must be rejected
+        non_csv = client.post(
+            "/api/datasets/profile",
+            json={
+                "dataset_path": ".env.example",
+                "target": "churn",
+                "positive_class": "yes",
+            },
+        )
+        assert non_csv.status_code == 400
+
+        py_file = client.post(
+            "/api/datasets/profile",
+            json={
+                "dataset_path": "pyproject.toml",
+                "target": "churn",
+                "positive_class": "yes",
+            },
+        )
+        assert py_file.status_code == 400
+
         interp = client.post(
             "/api/objectives/interpret",
             json={

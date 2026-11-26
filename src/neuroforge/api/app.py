@@ -122,10 +122,11 @@ def _probe_hardware_status() -> HardwareStatus:
 
 
 def _resolve_safe_data_path(raw_path: str, allowed_roots: Sequence[Path]) -> Path:
-    """Resolve raw_path strictly within approved workspace/fixture directories."""
+    """Resolve raw_path strictly to a visible .csv file within approved workspace directories."""
     if not isinstance(raw_path, str) or not raw_path.strip() or "\x00" in raw_path:
         raise ConfigValidationError("dataset_path must be a valid non-empty path.")
 
+    blocked_dirs = {".venv", "venv", ".git", "node_modules", "__pycache__", "runs", "artifacts"}
     candidate = Path(raw_path)
     resolved_candidates: list[Path] = []
     if candidate.is_absolute():
@@ -137,8 +138,19 @@ def _resolve_safe_data_path(raw_path: str, allowed_roots: Sequence[Path]) -> Pat
     for resolved in resolved_candidates:
         for root in allowed_roots:
             root_resolved = root.resolve()
-            if resolved.is_relative_to(root_resolved) and resolved.is_file():
-                return resolved
+            if resolved.is_relative_to(root_resolved):
+                rel_parts = resolved.relative_to(root_resolved).parts
+                if any(part.startswith(".") or part in blocked_dirs for part in rel_parts):
+                    raise ConfigValidationError(
+                        f"Access denied: dataset_path '{raw_path}' targets a hidden or "
+                        "internal directory/file."
+                    )
+                if resolved.suffix.lower() != ".csv":
+                    raise ConfigValidationError(
+                        f"Access denied: dataset_path '{raw_path}' must point to a .csv file."
+                    )
+                if resolved.is_file():
+                    return resolved
 
     for resolved in resolved_candidates:
         if any(resolved.is_relative_to(root.resolve()) for root in allowed_roots):

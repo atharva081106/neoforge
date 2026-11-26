@@ -68,7 +68,11 @@ def _validate_inputs(
 
     if not isinstance(experiment_id, str) or not experiment_id.strip():
         raise PersistenceError("experiment_id must be a non-empty string.")
-    if any(token in experiment_id for token in ("/", "\\", "\x00")) or ".." in experiment_id:
+    if (
+        experiment_id in {".", ".."}
+        or any(token in experiment_id for token in ("/", "\\", ":", "\x00"))
+        or ".." in experiment_id
+    ):
         raise PersistenceError(f"Invalid experiment_id '{experiment_id}': path tokens forbidden.")
 
     suite_path = Path(suite_dir)

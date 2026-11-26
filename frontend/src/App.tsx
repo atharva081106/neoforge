@@ -330,17 +330,74 @@ export const App: React.FC = () => {
         if (!raw) {
           record[f.name] = null;
         } else if (f.role === "numeric") {
-          record[f.name] = Number(raw);
+          const parsed = Number(raw);
+          if (!Number.isFinite(parsed)) {
+            throw new Error(`Feature '${f.name}' must be a finite number (got '${raw}').`);
+          }
+          record[f.name] = parsed;
         } else if (f.role === "boolean") {
-          record[f.name] = raw.toLowerCase() === "true" || raw === "1";
+          const lowered = raw.toLowerCase();
+          if (!["true", "false", "1", "0"].includes(lowered)) {
+            throw new Error(`Feature '${f.name}' must be true/false/1/0 (got '${raw}').`);
+          }
+          record[f.name] = lowered === "true" || lowered === "1";
         } else {
           record[f.name] = raw;
         }
       }
       const res = await api.predictModel(activeProdModel.model_name, {
         records: [record],
+        version: activeProdModel.version,
       });
       setPredictionOut(res);
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunDiagnostics = async () => {
+    if (!suiteDetail || !activeExperiment) return;
+    setErrorBanner(null);
+    setBusyAction("diagnose");
+    try {
+      const rep = await api.diagnoseExperiment(
+        suiteDetail.suite_id,
+        activeExperiment.experiment_id,
+      );
+      setSuiteDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              diagnostics: { ...prev.diagnostics, [activeExperiment.experiment_id]: rep },
+            }
+          : prev,
+      );
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleRunBenchmark = async () => {
+    if (!suiteDetail || !activeExperiment) return;
+    setErrorBanner(null);
+    setBusyAction("benchmark");
+    try {
+      const rep = await api.benchmarkExperiment(
+        suiteDetail.suite_id,
+        activeExperiment.experiment_id,
+      );
+      setSuiteDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              benchmarks: { ...prev.benchmarks, [activeExperiment.experiment_id]: rep },
+            }
+          : prev,
+      );
     } catch (err) {
       setErrorBanner(err instanceof Error ? err.message : String(err));
     } finally {
@@ -858,7 +915,22 @@ export const App: React.FC = () => {
           <div className="stack">
             {!suiteDetail || !activeDiagnostics ? (
               <section className="panel empty-panel">
-                Select a suite with evaluation diagnostics (or click Diagnose in Benchmarks tab).
+                <div>
+                  No cached diagnostics for{" "}
+                  <strong className="mono">{activeExperiment?.experiment_id ?? "selected suite"}</strong>.
+                </div>
+                {suiteDetail && activeExperiment?.artifact_manifest && (
+                  <button
+                    className="btn-secondary"
+                    style={{ marginTop: "10px" }}
+                    disabled={busyAction !== null}
+                    onClick={() => void handleRunDiagnostics()}
+                  >
+                    {busyAction === "diagnose"
+                      ? "Computing Diagnostics..."
+                      : "Compute Validation Diagnostics"}
+                  </button>
+                )}
               </section>
             ) : (
               <>
@@ -968,7 +1040,22 @@ export const App: React.FC = () => {
               <h2>Runtime Optimization & Benchmarks</h2>
               {!activeBenchmark ? (
                 <div className="empty-inline">
-                  No benchmark report recorded for {activeExperiment?.experiment_id ?? "candidate"}.
+                  <div>
+                    No benchmark report recorded for{" "}
+                    <span className="mono">{activeExperiment?.experiment_id ?? "candidate"}</span>.
+                  </div>
+                  {suiteDetail && activeExperiment?.artifact_manifest && (
+                    <button
+                      className="btn-secondary"
+                      style={{ marginTop: "10px" }}
+                      disabled={busyAction !== null}
+                      onClick={() => void handleRunBenchmark()}
+                    >
+                      {busyAction === "benchmark"
+                        ? "Benchmarking Runtime..."
+                        : "Run ONNX & Latency Benchmark"}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>

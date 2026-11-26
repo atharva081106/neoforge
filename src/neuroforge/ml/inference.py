@@ -438,7 +438,10 @@ def _validate_records(
             elif role == "numeric":
                 if isinstance(val, bool) or not isinstance(val, numbers.Real):
                     raise ValueError(f"Record {idx}['{name}'] requires finite numeric value.")
-                cols_data[name].append(float(val))
+                fval = float(val)
+                if not math.isfinite(fval):
+                    raise ValueError(f"Record {idx}['{name}'] requires finite numeric value.")
+                cols_data[name].append(fval)
             elif role == "boolean":
                 if isinstance(val, bool):
                     cols_data[name].append(val)
@@ -487,7 +490,12 @@ def predict_records(
         sess = ort.InferenceSession(verified[onnx_key], providers=["CPUExecutionProvider"])
         outputs = sess.run(None, {sess.get_inputs()[0].name: X_f32})
         out_names = [o.name for o in sess.get_outputs()]
-        p_idx = out_names.index("probabilities") if "probabilities" in out_names else 1
+        if "probabilities" in out_names:
+            p_idx = out_names.index("probabilities")
+        elif len(outputs) > 1:
+            p_idx = 1
+        else:
+            raise RuntimeError("ONNX model produced no probabilities output tensor.")
         probs = [float(p) for p in np.asarray(outputs[p_idx], dtype=np.float64)[:, 1]]
 
     threshold = float(manifest["threshold"])
