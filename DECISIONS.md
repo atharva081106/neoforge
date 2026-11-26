@@ -182,6 +182,16 @@ This file tracks significant architectural and engineering decisions. Proposed d
 
 **Revisit trigger:** Multi-user remote tracking server deployment in later phases.
 
+## D-023 — Optuna TPE with bounded search spaces and trial-level persistence
+
+**Status:** Accepted (Phase 4)
+
+**Decision:** Adopt `optuna>=4.0,<5.0` (MIT license) using `TPESampler(seed=..., constraints_func=...)` for Phase 4 validation-only hyperparameter optimization, restricting every tunable parameter to model-specific allowlists and conservative hardware bounds, and persisting every trial as a full `ExperimentRecord`.
+
+**Rationale:** `optuna` natively supports constrained TPE optimization (`c <= 0` feasible), deterministic seeding, time/trial budgets, and clean Python 3.11 support without heavy server infrastructure. Persisting each trial as a full `ExperimentRecord` guarantees reproducibility (`reproduce`) and failure retention (`ROADMAP.md` Phase 4).
+
+**Revisit trigger:** If future distributed HPO requires a shared Optuna RDB backend beyond local serial execution.
+
 ## Decision Template
 
 ### ID / Title

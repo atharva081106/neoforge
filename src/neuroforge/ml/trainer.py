@@ -92,6 +92,7 @@ def train_baseline_model(
     *,
     seed: int,
     n_jobs: int,
+    model_params: Mapping[str, Any] | None = None,
 ) -> TrainedModelResult:
     """Build model-specific pipeline and fit strictly on (X_train, y_train)."""
     if model_family not in SUPPORTED_MODEL_FAMILIES:
@@ -112,6 +113,7 @@ def train_baseline_model(
             seed=seed,
             n_jobs=n_jobs,
             categorical_feature_indices=spec.categorical_output_indices,
+            model_params=model_params,
         )
         pipeline = Pipeline(steps=[("preprocessor", spec.transformer), ("model", estimator)])
 

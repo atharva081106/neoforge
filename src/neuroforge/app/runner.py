@@ -6,9 +6,11 @@ import subprocess
 import time
 import traceback
 import uuid
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -38,7 +40,12 @@ from neuroforge.domain import (
     select_candidate,
     transition_experiment,
 )
-from neuroforge.ml import predict_positive_probabilities, train_baseline_model
+from neuroforge.ml import (
+    predict_positive_probabilities,
+    resolve_search_space,
+    run_optuna_search,
+    train_baseline_model,
+)
 from neuroforge.storage import (
     MLflowTrackingAdapter,
     TrackingDatabase,
@@ -54,13 +61,14 @@ from neuroforge.storage import (
 
 @dataclass(frozen=True)
 class SuiteExecutionOutput:
-    """Complete verified outputs from executing a Phase 1/2 experiment suite."""
+    """Complete verified outputs from executing a NeuroForge experiment suite."""
 
     suite_dir: Path
     summary: SuiteSummary
     experiments: list[ExperimentRecord]
     warnings: list[str]
     dataset_profile: DatasetProfileReport
+    hpo_summaries: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _get_git_commit_hash() -> str | None:
@@ -188,17 +196,29 @@ def _execute_single_candidate(
     model_family: str,
     effective_config: RunConfig,
     loaded: LoadedDataset,
-    split: DatasetSplit,
+    X_train: Any,
+    y_train: Any,
+    X_val: Any,
+    y_val: Any,
+    split_metadata: Any,
     environment: dict[str, str],
     package_versions: dict[str, str],
     exp_dir: Path,
     tracking_db: TrackingDatabase | None,
+    model_params: Mapping[str, Any] | None = None,
+    seed_override: int | None = None,
+    trial_label: str = "baseline",
 ) -> ExperimentRecord:
     """Run lifecycle, training, artifact persistence, and validation eval for one candidate."""
+    resolved_seed = seed_override if seed_override is not None else effective_config.execution.seed
+    requested_params = dict(model_params) if model_params is not None else None
     created_at = datetime.now(UTC).isoformat()
     config_snapshot = {
         "schema_version": effective_config.schema_version,
         "model_family": model_family,
+        "trial_label": trial_label,
+        "seed": resolved_seed,
+        "requested_params": requested_params,
         "run_config": effective_config.model_dump(mode="json"),
         "resolved_params": None,
         "preprocessing": None,
@@ -217,10 +237,13 @@ def _execute_single_candidate(
         ],
         config_snapshot=config_snapshot,
         dataset_fingerprint=loaded.fingerprint,
-        split_metadata=split.metadata,
+        split_metadata=split_metadata,
         environment=dict(environment),
     )
-    _append_log(record, f"CREATED experiment '{experiment_id}' for model '{model_family}'.")
+    _append_log(
+        record,
+        f"CREATED experiment '{experiment_id}' for model '{model_family}' ({trial_label}).",
+    )
 
     record = transition_experiment(
         record,
@@ -235,7 +258,7 @@ def _execute_single_candidate(
     _append_log(
         record,
         f"VALIDATED & QUEUED (dataset_sha256={loaded.fingerprint.sha256[:12]}, "
-        f"split_seed={split.metadata.seed}, train_size={split.metadata.train_size}).",
+        f"split_seed={split_metadata.seed}, train_size={split_metadata.train_size}).",
     )
     _persist_experiment_state(
         exp_dir,
@@ -247,12 +270,12 @@ def _execute_single_candidate(
     record = transition_experiment(
         record,
         ExperimentStatus.RUNNING,
-        reason=f"Training baseline model '{model_family}'",
+        reason=f"Training '{model_family}' ({trial_label})",
     )
     _append_log(
         record,
-        f"RUNNING training on CPU (seed={effective_config.execution.seed}, "
-        f"n_jobs={effective_config.execution.n_jobs}).",
+        f"RUNNING training on CPU (seed={resolved_seed}, "
+        f"n_jobs={effective_config.execution.n_jobs}, params={requested_params}).",
     )
     _persist_experiment_state(
         exp_dir,
@@ -265,10 +288,11 @@ def _execute_single_candidate(
     try:
         trained = train_baseline_model(
             model_family,
-            split.X_train,
-            split.y_train,
-            seed=effective_config.execution.seed,
+            X_train,
+            y_train,
+            seed=resolved_seed,
             n_jobs=effective_config.execution.n_jobs,
+            model_params=requested_params,
         )
         record.config_snapshot["resolved_params"] = trained.resolved_params
         record.config_snapshot["preprocessing"] = trained.preprocessing_summary
@@ -302,9 +326,9 @@ def _execute_single_candidate(
         )
 
         # D-017: candidate evaluation uses validation split only; test split remains isolated.
-        y_val_prob = predict_positive_probabilities(trained.pipeline, split.X_val)
+        y_val_prob = predict_positive_probabilities(trained.pipeline, X_val)
         val_report = compute_binary_metrics(
-            split.y_val.tolist(),
+            y_val.tolist(),
             y_val_prob,
             split="validation",
             positive_class=str(effective_config.dataset.positive_class),
@@ -571,8 +595,14 @@ def run_experiment_suite(
     environment = _collect_environment_metadata(package_versions)
 
     candidate_records: list[ExperimentRecord] = []
-    for index, model_family in enumerate(effective_config.execution.models, start=1):
-        experiment_id = f"exp_{index:03d}_{model_family}"
+    next_exp_index = 1
+    max_total = effective_config.hpo.max_total_experiments
+
+    for model_family in effective_config.execution.models:
+        if len(candidate_records) >= max_total:
+            break
+        experiment_id = f"exp_{next_exp_index:03d}_{model_family}"
+        next_exp_index += 1
         exp_dir = suite_dir / "experiments" / experiment_id
         record = _execute_single_candidate(
             suite_id=suite_id,
@@ -580,13 +610,78 @@ def run_experiment_suite(
             model_family=model_family,
             effective_config=effective_config,
             loaded=loaded,
-            split=split,
+            X_train=split.X_train,
+            y_train=split.y_train,
+            X_val=split.X_val,
+            y_val=split.y_val,
+            split_metadata=split.metadata,
             environment=environment,
             package_versions=package_versions,
             exp_dir=exp_dir,
             tracking_db=tracking_db,
+            trial_label="baseline",
         )
         candidate_records.append(record)
+
+    hpo_summaries: list[dict[str, Any]] = []
+    if effective_config.hpo.enabled:
+        for model_offset, model_family in enumerate(effective_config.execution.models):
+            remaining_budget = max_total - len(candidate_records)
+            if remaining_budget <= 0:
+                break
+            n_trials = min(effective_config.hpo.max_trials_per_model, remaining_budget)
+            search_space = resolve_search_space(
+                model_family,
+                effective_config.hpo.custom_search_spaces,
+            )
+
+            def _evaluate_hpo_trial(
+                trial_num: int,
+                suggested_params: dict[str, Any],
+                trial_seed: int,
+                *,
+                _family: str = model_family,
+            ) -> ExperimentRecord:
+                nonlocal next_exp_index
+                exp_id = f"exp_{next_exp_index:03d}_{_family}_hpo_{trial_num:03d}"
+                next_exp_index += 1
+                exp_dir = suite_dir / "experiments" / exp_id
+                return _execute_single_candidate(
+                    suite_id=suite_id,
+                    experiment_id=exp_id,
+                    model_family=_family,
+                    effective_config=effective_config,
+                    loaded=loaded,
+                    X_train=split.X_train,
+                    y_train=split.y_train,
+                    X_val=split.X_val,
+                    y_val=split.y_val,
+                    split_metadata=split.metadata,
+                    environment=environment,
+                    package_versions=package_versions,
+                    exp_dir=exp_dir,
+                    tracking_db=tracking_db,
+                    model_params=suggested_params,
+                    seed_override=trial_seed,
+                    trial_label=f"hpo_trial_{trial_num}",
+                )
+
+            hpo_result = run_optuna_search(
+                model_family=model_family,
+                objective=effective_config.objective,
+                search_space=search_space,
+                n_trials=n_trials,
+                timeout_seconds=effective_config.hpo.timeout_seconds_per_model,
+                seed=effective_config.hpo.seed + model_offset * 1000,
+                evaluate_trial=_evaluate_hpo_trial,
+            )
+            candidate_records.extend(hpo_result.records)
+            hpo_summaries.append(asdict(hpo_result.summary))
+
+        atomic_write_json(
+            suite_dir / "hpo_summary.json",
+            {"schema_version": "1.0", "studies": hpo_summaries},
+        )
 
     selection = select_candidate(candidate_records, effective_config.objective)
     final_records = _finalize_candidate_selection(
@@ -635,4 +730,5 @@ def run_experiment_suite(
         experiments=final_records,
         warnings=all_warnings,
         dataset_profile=dataset_profile,
+        hpo_summaries=hpo_summaries,
     )

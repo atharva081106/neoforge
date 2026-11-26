@@ -347,12 +347,21 @@ def reproduce_experiment(
     retrained_metrics_matched: bool | None = None
     retrained_max_metric_diff: float | None = None
     if retrain:
+        raw_requested = record.config_snapshot.get("requested_params")
+        requested_params = raw_requested if isinstance(raw_requested, dict) else None
+        raw_seed = record.config_snapshot.get("seed")
+        train_seed = (
+            raw_seed
+            if isinstance(raw_seed, int) and not isinstance(raw_seed, bool)
+            else run_config.execution.seed
+        )
         retrained = train_baseline_model(
             model_family,
             split.X_train,
             split.y_train,
-            seed=run_config.execution.seed,
+            seed=train_seed,
             n_jobs=run_config.execution.n_jobs,
+            model_params=requested_params,
         )
         y_retrained_prob = predict_positive_probabilities(retrained.pipeline, split.X_val)
         retrained_val_report = compute_binary_metrics(

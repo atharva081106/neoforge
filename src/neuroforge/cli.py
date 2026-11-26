@@ -83,6 +83,14 @@ def _echo_suite_summary(output: SuiteExecutionOutput, primary_metric: str) -> No
     typer.echo(f"  Selected Model:  {selection.selected_model_family or 'None'}")
     typer.echo(f"  Policy:          {selection.policy}")
     typer.echo(f"  Reason:          {selection.reason}")
+    if output.hpo_summaries:
+        typer.echo("HPO Studies:")
+        for study in output.hpo_summaries:
+            typer.echo(
+                f"  - {study['model_family']}: executed={study['executed_trials']}, "
+                f"completed={study['completed_trials']}, failed={study['failed_trials']}, "
+                f"feasible={study['feasible_trials']}, best={study['best_experiment_id']}"
+            )
 
     _echo_test_evaluation(summary.final_test_report)
     _echo_artifact_trust_notice(output.experiments, selection.selected_experiment_id)

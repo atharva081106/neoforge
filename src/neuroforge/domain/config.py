@@ -38,6 +38,28 @@ SUPPORTED_MODEL_FAMILIES: Final[tuple[str, ...]] = (
     "hist_gradient_boosting",
 )
 
+SAFE_SEARCH_BOUNDS: Final[dict[str, dict[str, dict[str, Any]]]] = {
+    "logistic_regression": {
+        "C": {"type": "float", "min": 1e-4, "max": 100.0},
+        "class_weight": {"type": "categorical", "choices": (None, "balanced")},
+    },
+    "random_forest": {
+        "n_estimators": {"type": "int", "min": 10, "max": 400},
+        "max_depth": {"type": "int", "min": 2, "max": 32},
+        "min_samples_split": {"type": "int", "min": 2, "max": 50},
+        "min_samples_leaf": {"type": "int", "min": 1, "max": 50},
+        "class_weight": {"type": "categorical", "choices": (None, "balanced")},
+    },
+    "hist_gradient_boosting": {
+        "learning_rate": {"type": "float", "min": 1e-3, "max": 1.0},
+        "max_iter": {"type": "int", "min": 10, "max": 400},
+        "max_leaf_nodes": {"type": "int", "min": 7, "max": 127},
+        "min_samples_leaf": {"type": "int", "min": 1, "max": 100},
+        "max_depth": {"type": "int", "min": 2, "max": 20},
+        "l2_regularization": {"type": "float", "min": 0.0, "max": 20.0},
+    },
+}
+
 UNSUPPORTED_OPERATIONAL_METRICS: Final[frozenset[str]] = frozenset(
     {
         "p95_inference_latency_ms",
@@ -324,8 +346,135 @@ class ExecutionConfig(BaseModel):
         return _require_non_empty_str(value, "execution tracking setting")
 
 
+class SearchParamSpec(BaseModel):
+    """Bounded hyperparameter search specification for Phase 4 Optuna HPO."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    param_type: Literal["int", "float", "categorical"]
+    low: NonBoolFloat | None = None
+    high: NonBoolFloat | None = None
+    step: NonBoolFloat | None = None
+    log: StrictBool = False
+    choices: list[Any] | None = None
+
+    @field_validator("low", "high", "step")
+    @classmethod
+    def _validate_finite_bounds(cls, value: float | None) -> float | None:
+        if value is not None:
+            _require_finite_float(value, "hpo search bound")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_param_spec(self) -> "SearchParamSpec":
+        if self.param_type in {"int", "float"}:
+            if self.low is None or self.high is None:
+                raise ValueError(f"SearchParamSpec('{self.param_type}') requires low and high.")
+            if self.low > self.high:
+                raise ValueError(
+                    f"SearchParamSpec requires low <= high; got {self.low} > {self.high}."
+                )
+            if self.choices is not None:
+                raise ValueError("choices is only valid for param_type='categorical'.")
+            if self.log and self.low <= 0.0:
+                raise ValueError("SearchParamSpec with log=True requires low > 0.0.")
+            if self.step is not None and self.step <= 0.0:
+                raise ValueError("SearchParamSpec step must be > 0.0.")
+            if self.log and self.step is not None:
+                raise ValueError("SearchParamSpec cannot combine log=True with step.")
+            if self.param_type == "int":
+                if int(self.low) != self.low or int(self.high) != self.high:
+                    raise ValueError("SearchParamSpec('int') requires integer low and high.")
+                if self.step is not None and int(self.step) != self.step:
+                    raise ValueError("SearchParamSpec('int') requires an integer step.")
+        else:
+            if not self.choices:
+                raise ValueError("SearchParamSpec('categorical') requires non-empty choices.")
+            if any(v is not None for v in (self.low, self.high, self.step)) or self.log:
+                raise ValueError("Categorical SearchParamSpec must not define low/high/step/log.")
+        return self
+
+
+class HpoConfig(BaseModel):
+    """Bounded Phase 4 hyperparameter optimization configuration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: StrictBool = False
+    max_trials_per_model: NonBoolInt = 10
+    timeout_seconds_per_model: NonBoolFloat | None = 120.0
+    max_total_experiments: NonBoolInt = 50
+    seed: NonBoolInt = 42
+    custom_search_spaces: dict[StrictStr, dict[StrictStr, SearchParamSpec]] = Field(
+        default_factory=dict
+    )
+
+    @field_validator("max_trials_per_model")
+    @classmethod
+    def _validate_max_trials(cls, value: int) -> int:
+        if not (1 <= value <= 100):
+            raise ValueError("hpo.max_trials_per_model must be between 1 and 100.")
+        return value
+
+    @field_validator("timeout_seconds_per_model")
+    @classmethod
+    def _validate_timeout(cls, value: float | None) -> float | None:
+        if value is not None:
+            _require_finite_float(value, "hpo.timeout_seconds_per_model")
+            if value <= 0.0:
+                raise ValueError("hpo.timeout_seconds_per_model must be > 0.0.")
+        return value
+
+    @field_validator("max_total_experiments")
+    @classmethod
+    def _validate_max_total(cls, value: int) -> int:
+        if not (1 <= value <= 300):
+            raise ValueError("hpo.max_total_experiments must be between 1 and 300.")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_custom_search_spaces(self) -> "HpoConfig":
+        for family, space in self.custom_search_spaces.items():
+            if family not in SUPPORTED_MODEL_FAMILIES:
+                raise ValueError(
+                    f"Unsupported model family '{family}' in hpo.custom_search_spaces."
+                )
+            allowed = SAFE_SEARCH_BOUNDS[family]
+            for param_name, spec in space.items():
+                if param_name not in allowed:
+                    raise ValueError(
+                        f"Parameter '{param_name}' is not allowed for '{family}'. "
+                        f"Allowed: {', '.join(sorted(allowed))}."
+                    )
+                rule = allowed[param_name]
+                if spec.param_type != rule["type"]:
+                    raise ValueError(
+                        f"Parameter '{family}.{param_name}' requires param_type='{rule['type']}'."
+                    )
+                if spec.param_type in {"int", "float"}:
+                    assert spec.low is not None and spec.high is not None
+                    if spec.low < rule["min"] or spec.high > rule["max"]:
+                        raise ValueError(
+                            f"Bounds [{spec.low}, {spec.high}] for '{family}.{param_name}' "
+                            f"exceed safe limits [{rule['min']}, {rule['max']}]."
+                        )
+                else:
+                    assert spec.choices is not None
+                    allowed_choices = set(rule["choices"])
+                    for choice in spec.choices:
+                        if choice not in allowed_choices or (
+                            isinstance(choice, bool)
+                            and not any(isinstance(a, bool) for a in allowed_choices)
+                        ):
+                            raise ValueError(
+                                f"Choice {choice!r} is not allowed for '{family}.{param_name}'. "
+                                f"Allowed choices: {list(rule['choices'])!r}."
+                            )
+        return self
+
+
 class RunConfig(BaseModel):
-    """Top-level validated Phase 1 experiment suite configuration."""
+    """Top-level validated NeuroForge experiment suite configuration."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -334,6 +483,7 @@ class RunConfig(BaseModel):
     split: SplitConfig
     objective: ObjectiveConfig
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
+    hpo: HpoConfig = Field(default_factory=HpoConfig)
 
     @field_validator("schema_version")
     @classmethod
