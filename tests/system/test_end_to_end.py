@@ -518,4 +518,6 @@ def test_end_to_end_benchmark_enabled_suite_populates_metrics(tmp_path: Path) ->
         assert exp.benchmark_summary is not None
         assert exp.benchmark_summary["baseline_p95_ms"] >= 0.0
         assert exp.benchmark_summary["best_size_mb"] > 0.0
-        assert (output.suite_dir / "experiments" / exp.experiment_id / "benchmark_report.json").is_file()
+        assert (
+            output.suite_dir / "experiments" / exp.experiment_id / "benchmark_report.json"
+        ).is_file()

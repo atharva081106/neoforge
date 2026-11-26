@@ -275,6 +275,20 @@ class ExperimentRecord(BaseModel):
         return family if isinstance(family, str) and family.strip() else None
 
 
+class ParetoEntry(BaseModel):
+    """Multi-objective Pareto trade-off evaluation for one candidate."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    experiment_id: str = Field(min_length=1)
+    model_family: str | None = None
+    feasible: bool
+    metrics: dict[str, float | None] = Field(default_factory=dict)
+    is_pareto_optimal: bool
+    dominated_by: list[str] = Field(default_factory=list)
+    tradeoff_summary: str = Field(min_length=1)
+
+
 class SelectionResult(BaseModel):
     """Deterministic candidate selection outcome across an experiment suite."""
 
@@ -285,6 +299,7 @@ class SelectionResult(BaseModel):
     policy: str = "filter_feasible_then_rank_by_primary_metric_and_tiebreakers"
     feasible_candidates: list[str] = Field(default_factory=list)
     rejected_candidates: dict[str, str] = Field(default_factory=dict)
+    pareto_frontier: list[ParetoEntry] = Field(default_factory=list)
     reason: str = Field(min_length=1)
 
 

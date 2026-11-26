@@ -10,12 +10,15 @@ from neuroforge.domain.config import (
     SAFE_SEARCH_BOUNDS,
     SCHEMA_VERSION,
     SUPPORTED_MODEL_FAMILIES,
+    SUPPORTED_OPERATIONAL_METRICS,
     SUPPORTED_PREDICTIVE_METRICS,
+    SUPPORTED_SELECTION_METRICS,
     ConstraintSpec,
     DatasetConfig,
     ExecutionConfig,
     HpoConfig,
     ObjectiveConfig,
+    ParetoObjectiveSpec,
     RunConfig,
     SearchParamSpec,
     SplitConfig,
@@ -64,6 +67,7 @@ from neuroforge.domain.experiment import (
     ExperimentRecord,
     ExperimentStatus,
     MetricValue,
+    ParetoEntry,
     SelectionResult,
     SplitMetadata,
     StateTransition,
@@ -71,7 +75,12 @@ from neuroforge.domain.experiment import (
     transition_experiment,
 )
 from neuroforge.domain.metrics import compute_binary_metrics
-from neuroforge.domain.selection import SELECTION_POLICY, evaluate_constraints, select_candidate
+from neuroforge.domain.selection import (
+    SELECTION_POLICY,
+    compute_pareto_frontier,
+    evaluate_constraints,
+    select_candidate,
+)
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
@@ -110,6 +119,8 @@ __all__ = [
     "NumericDistributionStats",
     "ObjectiveConfig",
     "OptimizationOutcome",
+    "ParetoEntry",
+    "ParetoObjectiveSpec",
     "PersistenceError",
     "QualityFinding",
     "RunConfig",
@@ -118,7 +129,9 @@ __all__ = [
     "SCHEMA_VERSION",
     "SELECTION_POLICY",
     "SUPPORTED_MODEL_FAMILIES",
+    "SUPPORTED_OPERATIONAL_METRICS",
     "SUPPORTED_PREDICTIVE_METRICS",
+    "SUPPORTED_SELECTION_METRICS",
     "SearchParamSpec",
     "SelectionResult",
     "SplitConfig",
@@ -131,6 +144,7 @@ __all__ = [
     "ThresholdPoint",
     "TrainingError",
     "compute_binary_metrics",
+    "compute_pareto_frontier",
     "evaluate_constraints",
     "load_run_config_from_yaml",
     "select_candidate",

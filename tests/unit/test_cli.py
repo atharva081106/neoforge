@@ -108,15 +108,15 @@ def test_cli_run_invalid_yaml_and_policy_exit_nonzero(tmp_path: Path) -> None:
     assert res_temporal.exit_code == 1
     assert "ConfigValidationError" in res_temporal.output
 
-    latency_cfg = tmp_path / "latency.yaml"
+    unknown_metric_cfg = tmp_path / "unknown_metric.yaml"
     _write_sample_config(
-        latency_cfg,
+        unknown_metric_cfg,
         dataset_path="unused.csv",
-        constraint_metric="p95_inference_latency_ms",
+        constraint_metric="totally_invalid_metric",
     )
-    res_latency = runner.invoke(app, ["run", "--config", str(latency_cfg)])
-    assert res_latency.exit_code == 1
-    assert "ConfigValidationError" in res_latency.output
+    res_metric = runner.invoke(app, ["run", "--config", str(unknown_metric_cfg)])
+    assert res_metric.exit_code == 1
+    assert "ConfigValidationError" in res_metric.output
 
 
 def test_cli_run_with_explicit_data_and_output_dir(tmp_path: Path) -> None:

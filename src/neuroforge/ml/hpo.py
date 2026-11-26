@@ -19,6 +19,7 @@ from neuroforge.domain.config import (
 )
 from neuroforge.domain.errors import TrainingError
 from neuroforge.domain.experiment import EvaluationReport, ExperimentRecord, ExperimentStatus
+from neuroforge.domain.selection import _resolve_metric_value
 
 DEFAULT_SEARCH_SPACES: Final[dict[str, dict[str, SearchParamSpec]]] = {
     "logistic_regression": {
@@ -90,6 +91,8 @@ def resolve_search_space(
 def compute_optuna_constraint_violations(
     report: EvaluationReport | None,
     constraints: Sequence[ConstraintSpec],
+    *,
+    benchmark_summary: Mapping[str, Any] | None = None,
 ) -> tuple[float, ...]:
     """Convert constraints into Optuna TPESampler values (<= 0 feasible, > 0 violated)."""
     if not constraints:
@@ -99,11 +102,10 @@ def compute_optuna_constraint_violations(
         if report is None:
             violations.append(_MISSING_METRIC_VIOLATION)
             continue
-        metric_val = report.metrics.get(constraint.metric)
-        if metric_val is None or metric_val.value is None or not math.isfinite(metric_val.value):
+        observed, _ = _resolve_metric_value(constraint.metric, report, benchmark_summary)
+        if observed is None or not math.isfinite(observed):
             violations.append(_MISSING_METRIC_VIOLATION)
             continue
-        observed = metric_val.value
         thresh = constraint.threshold
         if constraint.operator == ">=":
             violations.append(thresh - observed)
@@ -199,6 +201,7 @@ def run_optuna_search(
             violations = compute_optuna_constraint_violations(
                 record.validation_report,
                 objective.constraints,
+                benchmark_summary=record.benchmark_summary,
             )
             if has_constraints:
                 trial.set_user_attr("constraint_violations", list(violations))

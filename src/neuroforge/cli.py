@@ -90,6 +90,11 @@ def _echo_suite_summary(output: SuiteExecutionOutput, primary_metric: str) -> No
     typer.echo(f"  Selected Model:  {selection.selected_model_family or 'None'}")
     typer.echo(f"  Policy:          {selection.policy}")
     typer.echo(f"  Reason:          {selection.reason}")
+    if selection.pareto_frontier:
+        typer.echo("Pareto Frontier:")
+        for entry in selection.pareto_frontier:
+            marker = "*" if entry.is_pareto_optimal else " "
+            typer.echo(f"  [{marker}] {entry.experiment_id}: {entry.tradeoff_summary}")
     if output.hpo_summaries:
         typer.echo("HPO Studies:")
         for study in output.hpo_summaries:

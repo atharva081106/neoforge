@@ -23,6 +23,7 @@ from neuroforge.data import (
 )
 from neuroforge.domain import (
     SELECTION_POLICY,
+    SUPPORTED_OPERATIONAL_METRICS,
     ArtifactIntegrityError,
     BenchmarkComparisonReport,
     BenchmarkProtocolConfig,
@@ -167,6 +168,23 @@ def _build_effective_config(
         resolved_output_dir = Path(effective_config.execution.output_dir).resolve()
 
     return effective_config, dataset_base_dir, resolved_output_dir
+
+
+def _should_run_benchmarks(config: RunConfig) -> bool:
+    if config.execution.benchmark_enabled:
+        return True
+    if config.objective.metric in SUPPORTED_OPERATIONAL_METRICS:
+        return True
+    if any(c.metric in SUPPORTED_OPERATIONAL_METRICS for c in config.objective.constraints):
+        return True
+    return any(p.metric in SUPPORTED_OPERATIONAL_METRICS for p in config.objective.pareto_objectives)
+
+
+def _resolve_benchmark_protocol(config: RunConfig) -> BenchmarkProtocolConfig:
+    for constraint in config.objective.constraints:
+        if constraint.measurement_profile is not None:
+            return constraint.measurement_profile
+    return config.execution.benchmark_protocol
 
 
 def _generate_suite_id() -> str:
@@ -361,7 +379,8 @@ def _execute_single_candidate(
                 threshold=effective_config.objective.threshold,
             )
         record.validation_report = val_report
-        if effective_config.execution.benchmark_enabled:
+        if _should_run_benchmarks(effective_config):
+            bench_protocol = _resolve_benchmark_protocol(effective_config)
             bench_report = optimize_and_benchmark_experiment(
                 exp_dir,
                 X_val=X_val,
@@ -371,7 +390,7 @@ def _execute_single_candidate(
                 positive_class=str(effective_config.dataset.positive_class),
                 threshold=val_report.threshold,
                 manifest=artifact_manifest,
-                protocol=effective_config.execution.benchmark_protocol,
+                protocol=bench_protocol,
             )
             best_opt = next(
                 (
@@ -404,7 +423,11 @@ def _execute_single_candidate(
                 f"best={bench_report.best_accepted_variant} p95={best_bm.warm_p95_ms:.3f}ms "
                 f"({best_bm.serialized_model_size_mb:.4f} MB).",
             )
-        constraint_evals = evaluate_constraints(val_report, effective_config.objective.constraints)
+        constraint_evals = evaluate_constraints(
+            val_report,
+            effective_config.objective.constraints,
+            benchmark_summary=record.benchmark_summary,
+        )
 
         record.constraint_results = constraint_evals
         record.feasible = all(item.passed for item in constraint_evals)
@@ -819,7 +842,7 @@ def run_experiment_suite(
     )
 
     benchmark_reports: dict[str, BenchmarkComparisonReport] = {}
-    if effective_config.execution.benchmark_enabled:
+    if _should_run_benchmarks(effective_config):
         import json as _json
 
         for rec in final_records:
@@ -828,6 +851,30 @@ def run_experiment_suite(
                 benchmark_reports[rec.experiment_id] = BenchmarkComparisonReport.model_validate(
                     _json.loads(bm_path.read_text(encoding="utf-8"))
                 )
+
+    atomic_write_json(
+        suite_dir / "selection_report.json",
+        {
+            "schema_version": "1.0",
+            "suite_id": suite_id,
+            "selection": selection.model_dump(mode="json"),
+            "candidates": [
+                {
+                    "experiment_id": rec.experiment_id,
+                    "model_family": rec.model_family,
+                    "status": rec.status.value,
+                    "feasible": rec.feasible,
+                    "constraints": [c.model_dump(mode="json") for c in rec.constraint_results],
+                    "benchmark_summary": rec.benchmark_summary,
+                }
+                for rec in final_records
+            ],
+            "limitations": [
+                "Candidate feasibility and Pareto dominance reflect measured validation and local "
+                "benchmark protocols; production workload traffic may differ."
+            ],
+        },
+    )
 
     all_warnings = list(loaded.warnings) + list(dict.fromkeys(mlflow_warnings))
     return SuiteExecutionOutput(

@@ -33,6 +33,17 @@ SUPPORTED_PREDICTIVE_METRICS: Final[tuple[str, ...]] = (
     "pr_auc",
 )
 
+SUPPORTED_OPERATIONAL_METRICS: Final[tuple[str, ...]] = (
+    "p95_inference_latency_ms",
+    "serialized_model_size_mb",
+    "peak_memory_mb",
+    "cold_start_ms",
+)
+
+SUPPORTED_SELECTION_METRICS: Final[tuple[str, ...]] = (
+    SUPPORTED_PREDICTIVE_METRICS + SUPPORTED_OPERATIONAL_METRICS
+)
+
 SUPPORTED_MODEL_FAMILIES: Final[tuple[str, ...]] = (
     "logistic_regression",
     "random_forest",
@@ -60,16 +71,6 @@ SAFE_SEARCH_BOUNDS: Final[dict[str, dict[str, dict[str, Any]]]] = {
         "l2_regularization": {"type": "float", "min": 0.0, "max": 20.0},
     },
 }
-
-UNSUPPORTED_OPERATIONAL_METRICS: Final[frozenset[str]] = frozenset(
-    {
-        "p95_inference_latency_ms",
-        "serialized_model_size_mb",
-        "inference_latency_ms",
-        "latency_ms",
-        "model_size_mb",
-    }
-)
 
 PositiveClassValue = StrictBool | StrictInt | StrictFloat | StrictStr
 PredictiveMetric = Literal["accuracy", "precision", "recall", "f1", "roc_auc", "pr_auc"]
@@ -208,7 +209,7 @@ class SplitConfig(BaseModel):
 
 
 class ConstraintSpec(BaseModel):
-    """Predictive-metric constraint specification (Phase 1)."""
+    """Predictive or operational constraint specification (Phase 7)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -216,21 +217,15 @@ class ConstraintSpec(BaseModel):
     operator: ConstraintOperator
     threshold: NonBoolFloat
     evaluation_split: StrictStr = "validation"
+    measurement_profile: BenchmarkProtocolConfig | None = None
 
     @field_validator("metric")
     @classmethod
     def _validate_metric(cls, value: str) -> str:
-        if value in UNSUPPORTED_OPERATIONAL_METRICS or "latency" in value or "size" in value:
-            raise ValueError(
-                f"Constraint metric '{value}' is not supported in Phase 1. "
-                "Operational constraints such as p95_inference_latency_ms and "
-                "serialized_model_size_mb are deferred to Phases 7-8 (D-016). "
-                f"Supported Phase 1 metrics: {', '.join(SUPPORTED_PREDICTIVE_METRICS)}."
-            )
-        if value not in SUPPORTED_PREDICTIVE_METRICS:
+        if value not in SUPPORTED_SELECTION_METRICS:
             raise ValueError(
                 f"Unsupported constraint metric '{value}'. "
-                f"Supported Phase 1 predictive metrics: {', '.join(SUPPORTED_PREDICTIVE_METRICS)}."
+                f"Supported metrics: {', '.join(SUPPORTED_SELECTION_METRICS)}."
             )
         return value
 
@@ -244,19 +239,38 @@ class ConstraintSpec(BaseModel):
     def _validate_evaluation_split(cls, value: str) -> str:
         if value == "test":
             raise ValueError(
-                "Constraints on evaluation_split='test' are forbidden in Phase 1 (D-016, D-017). "
-                "Only 'validation' constraints may be used for candidate selection."
+                "Constraints on evaluation_split='test' are forbidden (D-017). "
+                "Only 'validation' or 'benchmark' constraints may be used for selection."
             )
-        if value != "validation":
+        if value not in {"validation", "benchmark"}:
             raise ValueError(
                 f"Unsupported constraint evaluation_split '{value}'. "
-                "Phase 1 only permits evaluation_split='validation' (D-016)."
+                "Only 'validation' or 'benchmark' evaluation splits are permitted."
+            )
+        return value
+
+
+class ParetoObjectiveSpec(BaseModel):
+    """Multi-objective trade-off axis for Phase 7 Pareto frontier computation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    metric: StrictStr
+    direction: ObjectiveDirection
+
+    @field_validator("metric")
+    @classmethod
+    def _validate_metric(cls, value: str) -> str:
+        if value not in SUPPORTED_SELECTION_METRICS:
+            raise ValueError(
+                f"Unsupported Pareto metric '{value}'. "
+                f"Supported metrics: {', '.join(SUPPORTED_SELECTION_METRICS)}."
             )
         return value
 
 
 class ObjectiveConfig(BaseModel):
-    """Optimization objective and feasibility constraint configuration."""
+    """Optimization objective, constraints, and Pareto trade-off configuration."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -265,14 +279,15 @@ class ObjectiveConfig(BaseModel):
     threshold: NonBoolFloat = 0.5
     tune_threshold: StrictBool = False
     constraints: list[ConstraintSpec] = Field(default_factory=list)
+    pareto_objectives: list[ParetoObjectiveSpec] = Field(default_factory=list)
 
     @field_validator("metric")
     @classmethod
     def _validate_metric(cls, value: str) -> str:
-        if value not in SUPPORTED_PREDICTIVE_METRICS:
+        if value not in SUPPORTED_SELECTION_METRICS:
             raise ValueError(
                 f"Unsupported objective metric '{value}'. "
-                f"Supported metrics: {', '.join(SUPPORTED_PREDICTIVE_METRICS)}."
+                f"Supported metrics: {', '.join(SUPPORTED_SELECTION_METRICS)}."
             )
         return value
 

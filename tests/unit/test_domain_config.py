@@ -267,15 +267,23 @@ def test_objective_and_constraint_validation() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad_metric",
-    ["p95_inference_latency_ms", "serialized_model_size_mb"],
+    "op_metric",
+    [
+        "p95_inference_latency_ms",
+        "serialized_model_size_mb",
+        "peak_memory_mb",
+        "cold_start_ms",
+    ],
 )
-def test_constraint_rejects_operational_metrics_in_phase1(bad_metric: str) -> None:
-    with pytest.raises(ValidationError) as exc_info:
-        ConstraintSpec(metric=bad_metric, operator="<=", threshold=100.0)
-    msg = str(exc_info.value)
-    assert bad_metric in msg
-    assert "Phases 7-8" in msg
+def test_constraint_accepts_operational_metrics_in_phase7(op_metric: str) -> None:
+    constraint = ConstraintSpec(
+        metric=op_metric,
+        operator="<=",
+        threshold=100.0,
+        evaluation_split="benchmark",
+    )
+    assert constraint.metric == op_metric
+    assert constraint.evaluation_split == "benchmark"
 
 
 def test_constraint_rejects_test_split_and_invalid_values() -> None:
