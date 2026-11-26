@@ -8,20 +8,21 @@ import type {
 export const ParetoScatterChart: React.FC<{
   entries: ParetoEntry[];
   selectedId: string | null;
-}> = ({ entries, selectedId }) => {
+  onSelectExperiment?: (experimentId: string) => void;
+}> = ({ entries, selectedId, onSelectExperiment }) => {
   if (entries.length === 0) {
     return (
       <div className="empty-inline">
-        No Pareto trade-off frontier recorded for this suite (configure 2+ Pareto objectives or
-        enable benchmarking).
+        No trade-off data recorded for this run. Enable benchmarking or add two metrics to compare.
       </div>
     );
   }
 
-  const metricKeys = Array.from(
-    new Set(entries.flatMap((e) => Object.keys(e.metrics))),
-  );
-  const xKey = metricKeys.find((k) => k.includes("latency") || k.includes("size")) ?? metricKeys[1] ?? metricKeys[0];
+  const metricKeys = Array.from(new Set(entries.flatMap((e) => Object.keys(e.metrics))));
+  const xKey =
+    metricKeys.find((k) => k.includes("latency") || k.includes("size")) ??
+    metricKeys[1] ??
+    metricKeys[0];
   const yKey = metricKeys.find((k) => k !== xKey) ?? metricKeys[0];
 
   const valid = entries.filter(
@@ -33,7 +34,7 @@ export const ParetoScatterChart: React.FC<{
   );
 
   if (valid.length === 0) {
-    return <div className="empty-inline">Pareto entries lack finite coordinates.</div>;
+    return <div className="empty-inline">Trade-off entries lack finite coordinates.</div>;
   }
 
   const xs = valid.map((e) => Number(e.metrics[xKey]));
@@ -42,19 +43,19 @@ export const ParetoScatterChart: React.FC<{
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
-  const padX = Math.max((maxX - minX) * 0.15, 0.01);
-  const padY = Math.max((maxY - minY) * 0.15, 0.01);
+  const padX = Math.max((maxX - minX) * 0.14, 0.01);
+  const padY = Math.max((maxY - minY) * 0.14, 0.01);
   const loX = minX - padX;
   const hiX = maxX + padX;
   const loY = minY - padY;
   const hiY = maxY + padY;
 
-  const w = 520;
-  const h = 260;
-  const ml = 58;
-  const mr = 22;
-  const mt = 18;
-  const mb = 40;
+  const w = 540;
+  const h = 276;
+  const ml = 62;
+  const mr = 20;
+  const mt = 16;
+  const mb = 44;
   const pw = w - ml - mr;
   const ph = h - mt - mb;
 
@@ -66,29 +67,45 @@ export const ParetoScatterChart: React.FC<{
     .sort((a, b) => Number(a.metrics[xKey]) - Number(b.metrics[xKey]));
 
   const polyline = frontierPts
-    .map((e) => `${mapX(Number(e.metrics[xKey])).toFixed(1)},${mapY(Number(e.metrics[yKey])).toFixed(1)}`)
+    .map(
+      (e) =>
+        `${mapX(Number(e.metrics[xKey])).toFixed(1)},${mapY(Number(e.metrics[yKey])).toFixed(1)}`,
+    )
     .join(" ");
 
   return (
     <div className="chart-box">
-      <svg viewBox={`0 0 ${w} ${h}`} className="chart-svg" role="img" aria-label="Pareto Trade-off">
-        {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="chart-svg"
+        role="img"
+        aria-label="Pareto trade-off scatter plot"
+      >
+        {[0, 0.5, 1].map((t) => {
           const y = mt + ph * t;
           const x = ml + pw * t;
+          const yTickVal = hiY - (hiY - loY) * t;
+          const xTickVal = loX + (hiX - loX) * t;
           return (
             <g key={t}>
-              <line x1={ml} y1={y} x2={ml + pw} y2={y} stroke="#1f2a3a" strokeWidth={1} />
-              <line x1={x} y1={mt} x2={x} y2={mt + ph} stroke="#1f2a3a" strokeWidth={1} />
+              <line x1={ml} y1={y} x2={ml + pw} y2={y} stroke="#ebebeb" strokeWidth={1} />
+              <line x1={x} y1={mt} x2={x} y2={mt + ph} stroke="#ebebeb" strokeWidth={1} />
+              <text x={ml - 6} y={y + 3} textAnchor="end" fill="#737373" fontSize="10" className="mono">
+                {yTickVal.toFixed(2)}
+              </text>
+              <text x={x} y={mt + ph + 14} textAnchor="middle" fill="#737373" fontSize="10" className="mono">
+                {xTickVal.toFixed(2)}
+              </text>
             </g>
           );
         })}
-        <line x1={ml} y1={mt} x2={ml} y2={mt + ph} stroke="#475569" strokeWidth={1.2} />
-        <line x1={ml} y1={mt + ph} x2={ml + pw} y2={mt + ph} stroke="#475569" strokeWidth={1.2} />
+        <line x1={ml} y1={mt} x2={ml} y2={mt + ph} stroke="#0a0a0a" strokeWidth={1} />
+        <line x1={ml} y1={mt + ph} x2={ml + pw} y2={mt + ph} stroke="#0a0a0a" strokeWidth={1} />
 
         {frontierPts.length >= 2 && (
           <polyline
             fill="none"
-            stroke="#f59e0b"
+            stroke="#16a34a"
             strokeWidth={1.6}
             strokeDasharray="4 3"
             points={polyline}
@@ -99,24 +116,42 @@ export const ParetoScatterChart: React.FC<{
           const cx = mapX(Number(entry.metrics[xKey]));
           const cy = mapY(Number(entry.metrics[yKey]));
           const isSelected = entry.experiment_id === selectedId;
-          const fill = isSelected
-            ? "#22d3ee"
-            : entry.feasible
-              ? "#10b981"
-              : "#64748b";
+          const fill = !entry.feasible
+            ? "#dc2626"
+            : isSelected || entry.is_pareto_optimal
+              ? "#16a34a"
+              : "#eab308";
+          const stroke = !entry.feasible
+            ? "#991b1b"
+            : isSelected || entry.is_pareto_optimal
+              ? "#14532d"
+              : "#854d0e";
           return (
-            <g key={entry.experiment_id}>
-              {entry.is_pareto_optimal && (
+            <g
+              key={entry.experiment_id}
+              className={onSelectExperiment ? "svg-clickable" : undefined}
+              onClick={onSelectExperiment ? () => onSelectExperiment(entry.experiment_id) : undefined}
+            >
+              {(entry.is_pareto_optimal || isSelected) && (
                 <circle
+                  className="pareto-ring"
                   cx={cx}
                   cy={cy}
-                  r={9}
+                  r={isSelected ? 9 : 7.5}
                   fill="none"
-                  stroke="#f59e0b"
-                  strokeWidth={1.5}
+                  stroke={isSelected ? "#0a0a0a" : "#16a34a"}
+                  strokeWidth={isSelected ? 1.6 : 1.2}
                 />
               )}
-              <circle cx={cx} cy={cy} r={isSelected ? 5.5 : 4.5} fill={fill}>
+              <circle
+                className="pareto-dot"
+                cx={cx}
+                cy={cy}
+                r={isSelected ? 4.8 : 4}
+                fill={fill}
+                stroke={stroke}
+                strokeWidth={1.25}
+              >
                 <title>
                   {`${entry.experiment_id} (${entry.model_family ?? "unknown"})\n${xKey}=${Number(
                     entry.metrics[xKey],
@@ -129,75 +164,104 @@ export const ParetoScatterChart: React.FC<{
           );
         })}
 
-        <text x={ml + pw / 2} y={h - 6} textAnchor="middle" fill="#94a3b8" fontSize="11">
-          {xKey} [{minX.toFixed(3)} .. {maxX.toFixed(3)}]
+        <text x={ml + pw / 2} y={h - 6} textAnchor="middle" fill="#404040" fontSize="11">
+          {xKey}
         </text>
         <text
           x={14}
           y={mt + ph / 2}
           textAnchor="middle"
-          fill="#94a3b8"
+          fill="#404040"
           fontSize="11"
           transform={`rotate(-90 14 ${mt + ph / 2})`}
         >
-          {yKey} [{minY.toFixed(3)} .. {maxY.toFixed(3)}]
+          {yKey}
         </text>
       </svg>
       <div className="chart-legend">
-        <span><i className="dot dot-cyan" /> Selected Winner</span>
-        <span><i className="dot dot-emerald" /> Feasible Candidate</span>
-        <span><i className="dot dot-amber-ring" /> Pareto Optimal</span>
-        <span><i className="dot dot-muted" /> Infeasible</span>
+        <span><i className="dot dot-winner" /> Pareto optimal / winner</span>
+        <span><i className="dot dot-feasible" /> Passes constraints</span>
+        <span><i className="dot dot-pareto-ring" /> Frontier</span>
+        <span><i className="dot dot-infeasible" /> Fails constraints</span>
       </div>
     </div>
   );
 };
 
 export const CurveSvgChart: React.FC<{
-  points: Array<{ x: number; y: number }>;
+  points: Array<{ x: number; y: number; threshold?: number }>;
   title: string;
   xLabel: string;
   yLabel: string;
-  color: string;
+  dashed?: boolean;
   diagonal?: boolean;
-}> = ({ points, title, xLabel, yLabel, color, diagonal = false }) => {
-  const w = 280;
-  const h = 210;
-  const m = 34;
-  const pw = w - m * 1.6;
-  const ph = h - m * 1.6;
-  const mapX = (v: number) => m + v * pw;
-  const mapY = (v: number) => 16 + ph - v * ph;
+  strokeColor?: string;
+}> = ({
+  points,
+  title,
+  xLabel,
+  yLabel,
+  dashed = false,
+  diagonal = false,
+  strokeColor = "#16a34a",
+}) => {
+  const w = 290;
+  const h = 216;
+  const ml = 38;
+  const mr = 14;
+  const mt = 14;
+  const mb = 34;
+  const pw = w - ml - mr;
+  const ph = h - mt - mb;
+  const mapX = (v: number) => ml + v * pw;
+  const mapY = (v: number) => mt + ph - v * ph;
   const poly = points.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.y).toFixed(1)}`).join(" ");
 
   return (
     <div className="mini-chart">
       <div className="mini-chart-title">{title}</div>
-      <svg viewBox={`0 0 ${w} ${h}`} className="chart-svg">
-        <rect x={m} y={16} width={pw} height={ph} fill="#0a0f17" stroke="#243247" />
+      <svg viewBox={`0 0 ${w} ${h}`} className="chart-svg" role="img" aria-label={title}>
+        <rect x={ml} y={mt} width={pw} height={ph} fill="#ffffff" stroke="#d4d4d4" />
+        <line x1={ml} y1={mapY(0.5)} x2={ml + pw} y2={mapY(0.5)} stroke="#f0f0f0" />
+        <line x1={mapX(0.5)} y1={mt} x2={mapX(0.5)} y2={mt + ph} stroke="#f0f0f0" />
         {diagonal && (
           <line
             x1={mapX(0)}
             y1={mapY(0)}
             x2={mapX(1)}
             y2={mapY(1)}
-            stroke="#475569"
+            stroke="#a3a3a3"
             strokeDasharray="3 3"
           />
         )}
         {points.length >= 2 && (
-          <polyline fill="none" stroke={color} strokeWidth={2} points={poly} />
+          <polyline
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth={2}
+            strokeDasharray={dashed ? "5 3" : undefined}
+            points={poly}
+          />
         )}
-        <text x={m + pw / 2} y={h - 6} textAnchor="middle" fill="#94a3b8" fontSize="10">
+        <text x={ml - 5} y={mt + 6} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          1.0
+        </text>
+        <text x={ml - 5} y={mt + ph} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          0.0
+        </text>
+        <text x={ml + pw} y={mt + ph + 12} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          1.0
+        </text>
+        <text x={ml + pw / 2} y={h - 5} textAnchor="middle" fill="#404040" fontSize="10">
           {xLabel}
         </text>
         <text
           x={12}
-          y={16 + ph / 2}
+          y={mt + ph / 2}
           textAnchor="middle"
-          fill="#94a3b8"
+          fill="#404040"
           fontSize="10"
-          transform={`rotate(-90 12 ${16 + ph / 2})`}
+          transform={`rotate(-90 12 ${mt + ph / 2})`}
         >
           {yLabel}
         </text>
@@ -219,52 +283,166 @@ export const CalibrationPlot: React.FC<{
     .map((b) => ({
       x: Number(b.mean_predicted_prob),
       y: Number(b.observed_positive_rate),
+      count: b.count,
     }));
 
-  const w = 280;
-  const h = 210;
-  const m = 34;
-  const pw = w - m * 1.6;
-  const ph = h - m * 1.6;
-  const mapX = (v: number) => m + v * pw;
-  const mapY = (v: number) => 16 + ph - v * ph;
+  const w = 290;
+  const h = 216;
+  const ml = 38;
+  const mr = 14;
+  const mt = 14;
+  const mb = 34;
+  const pw = w - ml - mr;
+  const ph = h - mt - mb;
+  const mapX = (v: number) => ml + v * pw;
+  const mapY = (v: number) => mt + ph - v * ph;
   const poly = pts.map((p) => `${mapX(p.x).toFixed(1)},${mapY(p.y).toFixed(1)}`).join(" ");
+  const calColor =
+    diagnostics.ece === null
+      ? "#16a34a"
+      : diagnostics.ece < 0.05
+        ? "#16a34a"
+        : diagnostics.ece < 0.12
+          ? "#eab308"
+          : "#dc2626";
 
   return (
     <div className="mini-chart">
       <div className="mini-chart-title">
-        Reliability Diagram (ECE {diagnostics.ece !== null ? diagnostics.ece.toFixed(4) : "n/a"})
+        Reliability diagram (ECE {diagnostics.ece !== null ? diagnostics.ece.toFixed(4) : "n/a"})
       </div>
-      <svg viewBox={`0 0 ${w} ${h}`} className="chart-svg">
-        <rect x={m} y={16} width={pw} height={ph} fill="#0a0f17" stroke="#243247" />
+      <svg viewBox={`0 0 ${w} ${h}`} className="chart-svg" role="img" aria-label="Calibration plot">
+        <rect x={ml} y={mt} width={pw} height={ph} fill="#ffffff" stroke="#d4d4d4" />
         <line
           x1={mapX(0)}
           y1={mapY(0)}
           x2={mapX(1)}
           y2={mapY(1)}
-          stroke="#475569"
+          stroke="#a3a3a3"
           strokeDasharray="3 3"
         />
         {pts.length >= 2 && (
-          <polyline fill="none" stroke="#10b981" strokeWidth={2} points={poly} />
+          <polyline fill="none" stroke={calColor} strokeWidth={2} points={poly} />
         )}
         {pts.map((p, idx) => (
-          <circle key={idx} cx={mapX(p.x)} cy={mapY(p.y)} r={3.5} fill="#22d3ee" />
+          <circle
+            key={idx}
+            cx={mapX(p.x)}
+            cy={mapY(p.y)}
+            r={3.5}
+            fill={calColor}
+            stroke="#ffffff"
+            strokeWidth={1.2}
+          >
+            <title>{`Predicted ${p.x.toFixed(3)} | Observed ${p.y.toFixed(3)} | n=${p.count}`}</title>
+          </circle>
         ))}
-        <text x={m + pw / 2} y={h - 6} textAnchor="middle" fill="#94a3b8" fontSize="10">
-          Mean Predicted Prob
+        <text x={ml - 5} y={mt + 6} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          1.0
+        </text>
+        <text x={ml - 5} y={mt + ph} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          0.0
+        </text>
+        <text x={ml + pw} y={mt + ph + 12} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          1.0
+        </text>
+        <text x={ml + pw / 2} y={h - 5} textAnchor="middle" fill="#404040" fontSize="10">
+          Mean predicted probability
         </text>
         <text
           x={12}
-          y={16 + ph / 2}
+          y={mt + ph / 2}
           textAnchor="middle"
-          fill="#94a3b8"
+          fill="#404040"
           fontSize="10"
-          transform={`rotate(-90 12 ${16 + ph / 2})`}
+          transform={`rotate(-90 12 ${mt + ph / 2})`}
         >
-          Observed Rate
+          Observed positive rate
         </text>
       </svg>
+    </div>
+  );
+};
+
+export const ThresholdSweepChart: React.FC<{
+  sweep: EvaluationDiagnosticsReport["threshold_sweep"];
+  recommendedThreshold: number | null;
+}> = ({ sweep, recommendedThreshold }) => {
+  if (sweep.length === 0) {
+    return <div className="empty-inline">No threshold sweep points recorded.</div>;
+  }
+
+  const w = 360;
+  const h = 216;
+  const ml = 38;
+  const mr = 14;
+  const mt = 14;
+  const mb = 34;
+  const pw = w - ml - mr;
+  const ph = h - mt - mb;
+  const mapX = (v: number) => ml + v * pw;
+  const mapY = (v: number) => mt + ph - v * ph;
+
+  const buildPoly = (key: "precision" | "recall" | "f1") =>
+    sweep
+      .filter((pt) => typeof pt[key] === "number" && pt[key] !== null)
+      .map((pt) => `${mapX(pt.threshold).toFixed(1)},${mapY(Number(pt[key])).toFixed(1)}`)
+      .join(" ");
+
+  const precPoly = buildPoly("precision");
+  const recPoly = buildPoly("recall");
+  const f1Poly = buildPoly("f1");
+
+  return (
+    <div className="mini-chart">
+      <div className="mini-chart-title">Precision / recall vs threshold</div>
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="chart-svg"
+        role="img"
+        aria-label="Precision and recall vs classification threshold"
+      >
+        <rect x={ml} y={mt} width={pw} height={ph} fill="#ffffff" stroke="#d4d4d4" />
+        <line x1={ml} y1={mapY(0.5)} x2={ml + pw} y2={mapY(0.5)} stroke="#f0f0f0" />
+        <line x1={mapX(0.5)} y1={mt} x2={mapX(0.5)} y2={mt + ph} stroke="#f0f0f0" />
+
+        {recommendedThreshold !== null && (
+          <line
+            x1={mapX(recommendedThreshold)}
+            y1={mt}
+            x2={mapX(recommendedThreshold)}
+            y2={mt + ph}
+            stroke="#0a0a0a"
+            strokeWidth={1}
+            strokeDasharray="2 2"
+          />
+        )}
+
+        {recPoly && <polyline fill="none" stroke="#16a34a" strokeWidth={2} points={recPoly} />}
+        {precPoly && <polyline fill="none" stroke="#dc2626" strokeWidth={1.8} points={precPoly} />}
+        {f1Poly && <polyline fill="none" stroke="#eab308" strokeWidth={1.8} points={f1Poly} />}
+
+        <text x={ml - 5} y={mt + 6} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          1.0
+        </text>
+        <text x={ml - 5} y={mt + ph} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          0.0
+        </text>
+        <text x={ml} y={mt + ph + 12} textAnchor="start" fill="#737373" fontSize="9" className="mono">
+          0.0
+        </text>
+        <text x={ml + pw} y={mt + ph + 12} textAnchor="end" fill="#737373" fontSize="9" className="mono">
+          1.0
+        </text>
+        <text x={ml + pw / 2} y={h - 5} textAnchor="middle" fill="#404040" fontSize="10">
+          Decision threshold (dashed line = recommended)
+        </text>
+      </svg>
+      <div className="chart-legend">
+        <span><i className="line-key line-recall" /> Recall</span>
+        <span><i className="line-key line-precision" /> Precision</span>
+        <span><i className="line-key line-f1" /> F1</span>
+      </div>
     </div>
   );
 };
@@ -298,30 +476,44 @@ export const BenchmarkBars: React.FC<{ report: BenchmarkComparisonReport }> = ({
 
   return (
     <div className="bench-list">
-      {rows.map((r) => (
-        <div key={r.name} className="bench-row">
-          <div className="bench-head">
-            <span className="mono">{r.name}</span>
-            <span className={`badge badge-${r.accepted ? "ok" : r.status.toLowerCase()}`}>
-              {r.status}
-              {r.name === report.best_accepted_variant ? " • BEST" : ""}
-            </span>
-          </div>
-          {r.p95 !== null && r.sizeMb !== null ? (
-            <div className="bar-wrap">
-              <div
-                className="bar-fill"
-                style={{ width: `${Math.max(4, (r.p95 / maxP95) * 100)}%` }}
-              />
-              <span className="mono bar-stats">
-                p95 {r.p95.toFixed(3)} ms • {r.sizeMb.toFixed(4)} MB ({r.backend})
+      {rows.map((r) => {
+        const widthPct = r.p95 !== null ? Math.max(4, Math.min(100, (r.p95 / maxP95) * 100)) : 0;
+        const barColor =
+          r.name === report.best_accepted_variant
+            ? "#16a34a"
+            : r.accepted
+              ? "#eab308"
+              : "#dc2626";
+        return (
+          <div key={r.name} className="bench-row">
+            <div className="bench-head">
+              <span className="mono">{r.name}</span>
+              <span className={`badge badge-${r.accepted ? "ok" : r.status.toLowerCase()}`}>
+                {r.status}
+                {r.name === report.best_accepted_variant ? " (selected)" : ""}
               </span>
             </div>
-          ) : (
-            <div className="muted-note">{r.reason}</div>
-          )}
-        </div>
-      ))}
+            {r.p95 !== null && r.sizeMb !== null ? (
+              <div className="bar-wrap">
+                <svg
+                  className="bench-bar-svg"
+                  viewBox="0 0 100 6"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <rect x="0" y="0" width="100" height="6" fill="#e5e5e5" />
+                  <rect className="bench-bar-fill" x="0" y="0" width={widthPct} height="6" fill={barColor} />
+                </svg>
+                <span className="mono bar-stats">
+                  p95 {r.p95.toFixed(3)} ms · {r.sizeMb.toFixed(4)} MB · {r.backend}
+                </span>
+              </div>
+            ) : (
+              <div className="muted-note">{r.reason}</div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 };

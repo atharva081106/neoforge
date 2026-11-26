@@ -627,3 +627,13 @@ class TrackingDatabase:
                 f"Failed to validate stored ExperimentRecord for "
                 f"'{clean_suite_id}/{clean_experiment_id}': {exc}"
             ) from exc
+
+    def delete_suite(self, suite_id: str) -> SuiteIndexEntry | None:
+        """Delete a suite index row (and cascaded experiment rows) if present."""
+        clean_suite_id = _require_non_empty_text(suite_id, "suite_id")
+        existing = self.get_suite(clean_suite_id)
+        if existing is None:
+            return None
+        with self._connect() as conn:
+            conn.execute("DELETE FROM suites WHERE suite_id = ?;", (clean_suite_id,))
+        return existing

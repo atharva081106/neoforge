@@ -17,12 +17,29 @@ export interface HealthResponse {
   registry_dir: string;
   active_jobs: number;
   queued_jobs: number;
+  llm_configured?: boolean;
+  llm_model?: string | null;
 }
 
 export interface DatasetDiscoveryItem {
   name: string;
   relative_path: string;
   size_bytes: number;
+}
+
+export interface DatasetSchemaColumn {
+  name: string;
+  dtype: string;
+  inferred_binary: boolean;
+  sample_values: string[];
+}
+
+export interface DatasetSchemaPreview {
+  dataset_path: string;
+  row_preview_count: number;
+  columns: DatasetSchemaColumn[];
+  suggested_target: string | null;
+  suggested_positive_class: string | null;
 }
 
 export interface ConstraintSpec {

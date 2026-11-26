@@ -46,6 +46,8 @@ class HealthResponse(BaseModel):
     registry_dir: str
     active_jobs: int
     queued_jobs: int
+    llm_configured: bool = False
+    llm_model: str | None = None
 
 
 class DatasetDiscoveryItem(BaseModel):
@@ -56,6 +58,38 @@ class DatasetDiscoveryItem(BaseModel):
     name: str
     relative_path: str
     size_bytes: int
+
+
+class DatasetSchemaColumn(BaseModel):
+    """Lightweight column metadata for guiding UI target and label selection."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    dtype: str
+    inferred_binary: bool
+    sample_values: list[str] = Field(default_factory=list)
+
+
+class DatasetSchemaPreview(BaseModel):
+    """Detected column schema and binary target hints for a workspace CSV dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    dataset_path: str
+    row_preview_count: int
+    columns: list[DatasetSchemaColumn]
+    suggested_target: str | None = None
+    suggested_positive_class: str | None = None
+
+
+class UploadDatasetRequest(BaseModel):
+    """Validated JSON request to upload a small UTF-8 CSV dataset into workspace uploads/."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    filename: str = Field(min_length=1, max_length=120)
+    csv_content: str = Field(min_length=1, max_length=1_800_000)
 
 
 class ProfileDatasetRequest(BaseModel):
@@ -76,7 +110,7 @@ class InterpretObjectiveRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    objective_text: str = Field(min_length=1)
+    objective_text: str = Field(min_length=1, max_length=4000)
     dataset_path: str | None = None
 
 
@@ -194,6 +228,15 @@ class PredictRecordsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    records: list[dict[str, Any]] = Field(min_length=1)
+    records: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     version: str | None = None
     stage: RegistryStage | None = None
+
+
+class DeleteSuiteResponse(BaseModel):
+    """Confirmation payload after removing a tracked experiment suite."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    deleted: bool = True
+    suite_id: str

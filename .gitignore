@@ -19,6 +19,7 @@ htmlcov/
 # Local NeuroForge run outputs & artifacts
 runs/
 artifacts/
+uploads/
 mlruns/
 mlartifacts/
 *.db

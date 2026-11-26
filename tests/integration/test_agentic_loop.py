@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -512,3 +513,72 @@ def test_openai_compatible_planner_error_handling(monkeypatch: pytest.MonkeyPatc
         bad_schema_planner = OpenAICompatiblePlanner(http_client=bad_schema_client)
         with pytest.raises(NeuroForgeError, match="schema validation"):
             bad_schema_planner.propose_next_experiment(tools, [])
+
+
+def test_openai_compatible_planner_rejects_unsafe_base_urls() -> None:
+    from neuroforge.domain.config import AgentConfig
+    from neuroforge.domain.errors import ConfigValidationError
+
+    # Loopback HTTP (e.g. local Ollama) and HTTPS endpoints are allowed
+    AgentConfig(llm_base_url="http://127.0.0.1:11434/v1")
+    AgentConfig(llm_base_url="http://localhost:8080/v1")
+    OpenAICompatiblePlanner(base_url="https://api.openai.com/v1")
+
+    # Non-loopback HTTP, file scheme, metadata IP, and embedded credentials must fail
+    for unsafe_url in (
+        "http://169.254.169.254/latest/meta-data",
+        "http://api.example.com/v1",
+        "file:///etc/passwd",
+        "https://user:pass@api.openai.com/v1",
+    ):
+        with pytest.raises(ConfigValidationError):
+            OpenAICompatiblePlanner(base_url=unsafe_url)
+        with pytest.raises(ValueError):
+            AgentConfig(llm_base_url=unsafe_url)
+
+
+def test_load_local_dotenv_and_env_planner_defaults(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from neuroforge.agent import load_local_dotenv
+    from neuroforge.domain.errors import ConfigValidationError
+
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "# comment",
+                "NEUROFORGE_LLM_API_KEY='nvapi-fake-unit-test-key'",
+                "NEUROFORGE_LLM_BASE_URL=https://integrate.api.nvidia.com/v1",
+                "NEUROFORGE_LLM_MODEL=nvidia/nemotron-3.5-bolt-e4b",
+                "UNRELATED_HOSTILE_VAR=ignored",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    for k in (
+        "NEUROFORGE_LLM_API_KEY",
+        "NEUROFORGE_LLM_BASE_URL",
+        "NEUROFORGE_LLM_MODEL",
+        "UNRELATED_HOSTILE_VAR",
+    ):
+        monkeypatch.delenv(k, raising=False)
+
+    loaded = load_local_dotenv(tmp_path)
+    assert set(loaded) == {
+        "NEUROFORGE_LLM_API_KEY",
+        "NEUROFORGE_LLM_BASE_URL",
+        "NEUROFORGE_LLM_MODEL",
+    }
+    assert "UNRELATED_HOSTILE_VAR" not in os.environ
+
+    planner = OpenAICompatiblePlanner()
+    assert planner._base_url == "https://integrate.api.nvidia.com/v1"
+    assert planner._model == "nvidia/nemotron-3.5-bolt-e4b"
+
+    # Unsafe base URL from env must still be rejected
+    monkeypatch.setenv("NEUROFORGE_LLM_BASE_URL", "http://169.254.169.254/v1")
+    with pytest.raises(ConfigValidationError):
+        OpenAICompatiblePlanner()

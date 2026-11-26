@@ -8,7 +8,8 @@ import os
 import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
-from typing import Any, Protocol, TypedDict, runtime_checkable
+from pathlib import Path
+from typing import Any, Final, Protocol, TypedDict, runtime_checkable
 
 import httpx
 from langgraph.graph import END, START, StateGraph
@@ -25,13 +26,57 @@ from neuroforge.domain.agent import (
     DecisionTraceStep,
     ProposalValidationResult,
 )
-from neuroforge.domain.config import SUPPORTED_OPERATIONAL_METRICS, RunConfig
+from neuroforge.domain.config import (
+    SUPPORTED_OPERATIONAL_METRICS,
+    RunConfig,
+    validate_llm_base_url,
+)
 from neuroforge.domain.dataset_profile import DatasetProfileReport
 from neuroforge.domain.errors import ConfigValidationError, NeuroForgeError, TrainingError
 from neuroforge.domain.experiment import RECORD_SCHEMA_VERSION, ExperimentRecord, ExperimentStatus
 from neuroforge.ml.registry import validate_model_params
 
 _DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+_ALLOWED_DOTENV_KEYS: Final[frozenset[str]] = frozenset(
+    {
+        "NEUROFORGE_LLM_API_KEY",
+        "NEUROFORGE_LLM_BASE_URL",
+        "NEUROFORGE_LLM_MODEL",
+    }
+)
+
+
+def load_local_dotenv(workspace_dir: Path | None = None) -> list[str]:
+    """Load allowlisted NeuroForge LLM settings from local .env without overriding env vars."""
+    base_dir = Path(workspace_dir) if workspace_dir is not None else Path.cwd()
+    env_path = base_dir / ".env"
+    if not env_path.is_file() or env_path.is_symlink():
+        return []
+
+    loaded: list[str] = []
+    try:
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
+        return []
+
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, raw_val = line.split("=", 1)
+        clean_key = key.strip()
+        if clean_key not in _ALLOWED_DOTENV_KEYS:
+            continue
+        clean_val = raw_val.strip()
+        if len(clean_val) >= 2 and clean_val[0] == clean_val[-1] and clean_val[0] in {"'", '"'}:
+            clean_val = clean_val[1:-1].strip()
+        if not clean_val:
+            continue
+        existing = os.environ.get(clean_key, "").strip()
+        if not existing:
+            os.environ[clean_key] = clean_val
+            loaded.append(clean_key)
+    return loaded
 
 
 @runtime_checkable
@@ -630,15 +675,24 @@ class OpenAICompatiblePlanner:
     def __init__(
         self,
         *,
-        model: str = "gpt-4o-mini",
+        model: str | None = None,
         base_url: str | None = None,
         api_key: str | None = None,
         timeout_seconds: float = 30.0,
         http_client: httpx.Client | None = None,
     ) -> None:
-        self._model = model
-        resolved_base = (base_url or _DEFAULT_OPENAI_BASE_URL).strip().rstrip("/")
-        self._base_url = resolved_base or _DEFAULT_OPENAI_BASE_URL
+        clean_model = model.strip() if isinstance(model, str) and model.strip() else None
+        env_model = os.environ.get("NEUROFORGE_LLM_MODEL", "").strip()
+        self._model = clean_model or env_model or "gpt-4o-mini"
+
+        env_base = os.environ.get("NEUROFORGE_LLM_BASE_URL", "").strip()
+        raw_base = (
+            base_url or env_base or _DEFAULT_OPENAI_BASE_URL
+        ).strip() or _DEFAULT_OPENAI_BASE_URL
+        try:
+            self._base_url = validate_llm_base_url(raw_base)
+        except ValueError as exc:
+            raise ConfigValidationError(str(exc)) from exc
         self._api_key = api_key.strip() if isinstance(api_key, str) and api_key.strip() else None
         self._timeout_seconds = float(timeout_seconds)
         self._http_client = http_client
@@ -686,7 +740,10 @@ class OpenAICompatiblePlanner:
             if self._http_client is not None:
                 response = self._http_client.post(url, headers=headers, json=request_body)
             else:
-                with httpx.Client(timeout=self._timeout_seconds) as client:
+                with httpx.Client(
+                    timeout=self._timeout_seconds,
+                    follow_redirects=False,
+                ) as client:
                     response = client.post(url, headers=headers, json=request_body)
         except httpx.HTTPError as exc:
             raise NeuroForgeError(f"LLM API request failed ({type(exc).__name__}).") from exc
@@ -814,8 +871,13 @@ def run_agentic_planning_loop(
     if backend is not None:
         resolved_backend = backend
     elif effective_config.agent.backend == "openai_compatible":
+        explicit_model = (
+            effective_config.agent.llm_model
+            if "llm_model" in effective_config.agent.model_fields_set
+            else None
+        )
         resolved_backend = OpenAICompatiblePlanner(
-            model=effective_config.agent.llm_model,
+            model=explicit_model,
             base_url=effective_config.agent.llm_base_url,
         )
     else:

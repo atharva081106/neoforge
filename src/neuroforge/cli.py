@@ -1,6 +1,7 @@
 """Command-line interface for NeuroForge."""
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Literal
@@ -8,7 +9,7 @@ from typing import Literal
 import typer
 
 from neuroforge import __version__
-from neuroforge.agent import interpret_objective_text
+from neuroforge.agent import interpret_objective_text, load_local_dotenv
 from neuroforge.app import (
     SuiteExecutionOutput,
     benchmark_experiment,
@@ -725,6 +726,8 @@ def agent_run_cmd(
     ),
 ) -> None:
     """Execute bounded LangGraph agentic experimentation suite on validation data."""
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        load_local_dotenv()
     try:
         resolved_config_path = config.resolve()
         yaml_text = resolved_config_path.read_text(encoding="utf-8")
@@ -985,6 +988,11 @@ def export_bundle_cmd(
 def serve_cmd(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host (default localhost)."),
     port: int = typer.Option(8000, "--port", min=1, max=65535, help="Bind port."),
+    allow_remote: bool = typer.Option(
+        False,
+        "--allow-remote",
+        help="Acknowledge no built-in auth when binding to a non-loopback host.",
+    ),
     workspace_dir: Path = typer.Option(
         Path("."),
         "--workspace-dir",
@@ -1007,9 +1015,25 @@ def serve_cmd(
     ),
 ) -> None:
     """Start the local NeuroForge FastAPI server and dashboard."""
+    if "PYTEST_CURRENT_TEST" not in os.environ:
+        load_local_dotenv(workspace_dir)
     import uvicorn
 
     from neuroforge.api import create_app
+
+    clean_host = host.strip().lower()
+    if clean_host not in {"127.0.0.1", "localhost", "::1"}:
+        if not allow_remote:
+            typer.echo(
+                f"Error: Refusing to bind unauthenticated NeuroForge API to non-loopback host "
+                f"'{host}'. Pass --allow-remote only on a trusted isolated network.",
+                err=True,
+            )
+            raise typer.Exit(code=1)
+        typer.echo(
+            f"Warning: Binding unauthenticated NeuroForge API to non-loopback host '{host}'.",
+            err=True,
+        )
 
     api_app = create_app(
         workspace_dir=workspace_dir,

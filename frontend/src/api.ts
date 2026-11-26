@@ -2,6 +2,7 @@ import type {
   BenchmarkComparisonReport,
   DatasetDiscoveryItem,
   DatasetProfileReport,
+  DatasetSchemaPreview,
   EvaluationDiagnosticsReport,
   HealthResponse,
   JobStatusRecord,
@@ -46,6 +47,15 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export const api = {
   health: () => requestJson<HealthResponse>("/api/health"),
   datasets: () => requestJson<DatasetDiscoveryItem[]>("/api/datasets"),
+  datasetSchema: (datasetPath: string) =>
+    requestJson<DatasetSchemaPreview>(
+      `/api/datasets/schema?dataset_path=${encodeURIComponent(datasetPath)}`,
+    ),
+  uploadCsvDataset: (filename: string, csvContent: string) =>
+    requestJson<DatasetDiscoveryItem>("/api/datasets/upload", {
+      method: "POST",
+      body: JSON.stringify({ filename, csv_content: csvContent }),
+    }),
   profileDataset: (payload: {
     dataset_path: string;
     target: string;
@@ -70,6 +80,11 @@ export const api = {
   suites: () => requestJson<SuiteListItem[]>("/api/suites"),
   suiteDetail: (suiteId: string) =>
     requestJson<SuiteDetailResponse>(`/api/suites/${encodeURIComponent(suiteId)}`),
+  deleteSuite: (suiteId: string) =>
+    requestJson<{ deleted: boolean; suite_id: string }>(
+      `/api/suites/${encodeURIComponent(suiteId)}`,
+      { method: "DELETE" },
+    ),
   diagnoseExperiment: (suiteId: string, expId: string) =>
     requestJson<EvaluationDiagnosticsReport>(
       `/api/suites/${encodeURIComponent(suiteId)}/experiments/${encodeURIComponent(expId)}/diagnose`,

@@ -40,6 +40,7 @@ def test_api_health_datasets_profile_and_interpret(tmp_path: Path) -> None:
         assert h_json["status"] == "ok"
         assert h_json["hardware"]["cpu_logical_cores"] >= 1
         assert "CPUExecutionProvider" in h_json["hardware"]["onnx_providers"]
+        assert isinstance(h_json["llm_configured"], bool)
 
         datasets = client.get("/api/datasets")
         assert datasets.status_code == 200
@@ -214,6 +215,22 @@ def test_api_run_agent_suite_details_registry_and_predict(tmp_path: Path) -> Non
         assert rb.json()["version"] == "v1"
         assert rb.json()["stage"] == "PRODUCTION"
 
+        # Delete suite -> removes SQLite row, disk artifacts, and queued job reference
+        del_res = client.delete(f"/api/suites/{suite_id}")
+        assert del_res.status_code == 200, del_res.text
+        assert del_res.json() == {"deleted": True, "suite_id": suite_id}
+        assert not (tmp_path / "runs" / suite_id).exists()
+
+        suites_after = client.get("/api/suites")
+        assert suites_after.status_code == 200
+        assert all(s["suite_id"] != suite_id for s in suites_after.json())
+
+        missing_detail = client.get(f"/api/suites/{suite_id}")
+        assert missing_detail.status_code == 404
+
+        missing_del = client.delete(f"/api/suites/{suite_id}")
+        assert missing_del.status_code == 404
+
 
 def test_api_serves_built_frontend_dist_when_present(tmp_path: Path) -> None:
     dist_dir = tmp_path / "dist"
@@ -236,3 +253,151 @@ def test_api_serves_built_frontend_dist_when_present(tmp_path: Path) -> None:
 
         missing_api = client.get("/api/nonexistent-route")
         assert missing_api.status_code == 404
+
+
+def test_api_security_headers_csp_bounds_and_serve_guard(
+    tmp_path: Path,
+    monkeypatch: object,
+) -> None:
+    import pytest
+    from typer.testing import CliRunner
+
+    from neuroforge.api import app as api_module
+    from neuroforge.cli import app as cli_app
+
+    mp = monkeypatch
+    assert isinstance(mp, pytest.MonkeyPatch)
+
+    # Non-loopback serve must fail unless --allow-remote is explicitly given
+    runner = CliRunner()
+    res_blocked = runner.invoke(cli_app, ["serve", "--host", "0.0.0.0"])
+    assert res_blocked.exit_code == 1
+    assert "--allow-remote" in res_blocked.output
+
+    dist_dir = tmp_path / "dist"
+    (dist_dir / "assets").mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<html><body>NF</body></html>", encoding="utf-8")
+
+    app = create_app(
+        workspace_dir=REPO_ROOT,
+        output_dir=tmp_path / "runs",
+        registry_dir=tmp_path / "registry",
+        allowed_data_roots=[REPO_ROOT],
+        frontend_dist_dir=dist_dir,
+    )
+    with TestClient(app) as client:
+        api_resp = client.get("/api/health")
+        assert api_resp.status_code == 200
+        assert api_resp.headers["x-content-type-options"] == "nosniff"
+        assert api_resp.headers["x-frame-options"] == "DENY"
+        assert api_resp.headers["referrer-policy"] == "no-referrer"
+        assert api_resp.headers["cache-control"] == "no-store"
+        assert "'unsafe-inline'" not in api_resp.headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in api_resp.headers["content-security-policy"]
+
+        html_resp = client.get("/")
+        assert html_resp.status_code == 200
+        assert html_resp.headers["x-frame-options"] == "DENY"
+        assert "'unsafe-inline'" not in html_resp.headers["content-security-policy"]
+
+        # Request payload > 2 MiB must return 413
+        oversized = client.post(
+            "/api/objectives/interpret",
+            content=b'{"objective_text": "' + (b"x" * (2 * 1024 * 1024 + 64)) + b'"}',
+            headers={"Content-Type": "application/json"},
+        )
+        assert oversized.status_code == 413
+
+        # Inference batch > 1000 records must fail schema validation (422)
+        too_many_records = client.post(
+            "/api/registry/sample/predict",
+            json={"records": [{"x": i} for i in range(1001)]},
+        )
+        assert too_many_records.status_code == 422
+
+        # Execution queue bound (> 16 pending jobs -> HTTP 429)
+        mp.setattr(api_module, "_execute_suite_job", lambda *_args, **_kwargs: None)
+        suite_payload = {
+            "dataset_path": "tests/fixtures/synthetic_churn.csv",
+            "target": "churn",
+            "positive_class": "yes",
+            "split_strategy": "stratified_random",
+            "acknowledge_iid": True,
+            "metric": "recall",
+            "direction": "maximize",
+            "models": ["logistic_regression"],
+        }
+        for _ in range(api_module._MAX_PENDING_JOBS):
+            queued = client.post("/api/runs", json=suite_payload)
+            assert queued.status_code == 202
+        capped = client.post("/api/runs", json=suite_payload)
+        assert capped.status_code == 429
+
+
+def test_api_dataset_schema_preview_and_safe_csv_upload(tmp_path: Path) -> None:
+    uploads_root = tmp_path / "workspace"
+    uploads_root.mkdir()
+    app = create_app(
+        workspace_dir=uploads_root,
+        output_dir=tmp_path / "runs",
+        registry_dir=tmp_path / "registry",
+        allowed_data_roots=[uploads_root, REPO_ROOT],
+    )
+    with TestClient(app) as client:
+        schema_res = client.get(
+            "/api/datasets/schema",
+            params={"dataset_path": "tests/fixtures/synthetic_churn.csv"},
+        )
+        assert schema_res.status_code == 200, schema_res.text
+        schema_json = schema_res.json()
+        assert schema_json["suggested_target"] == "churn"
+        assert schema_json["suggested_positive_class"] == "yes"
+        assert len(schema_json["columns"]) >= 4
+
+        bad_schema = client.get(
+            "/api/datasets/schema",
+            params={"dataset_path": "../../etc/passwd"},
+        )
+        assert bad_schema.status_code == 400
+
+        csv_body = "\n".join(
+            [
+                "tenure,spend,churn",
+                *[f"{i % 12},{10 + i},{'yes' if i % 2 == 0 else 'no'}" for i in range(40)],
+            ]
+        )
+        upload_res = client.post(
+            "/api/datasets/upload",
+            json={"filename": "customer-data.csv", "csv_content": csv_body},
+        )
+        assert upload_res.status_code == 201, upload_res.text
+        uploaded = upload_res.json()
+        assert uploaded["relative_path"].startswith("uploads/customer-data_")
+        assert (uploads_root / uploaded["relative_path"]).is_file()
+
+        uploaded_schema = client.get(
+            "/api/datasets/schema",
+            params={"dataset_path": uploaded["relative_path"]},
+        )
+        assert uploaded_schema.status_code == 200
+        assert uploaded_schema.json()["suggested_target"] == "churn"
+        assert uploaded_schema.json()["suggested_positive_class"] == "yes"
+
+        # Path traversal & non-CSV uploads must be rejected cleanly
+        bad_name = client.post(
+            "/api/datasets/upload",
+            json={"filename": "../evil.csv", "csv_content": csv_body},
+        )
+        assert bad_name.status_code == 400
+
+        bad_ext = client.post(
+            "/api/datasets/upload",
+            json={"filename": "payload.py", "csv_content": "print(1)"},
+        )
+        assert bad_ext.status_code == 400
+
+        malformed = client.post(
+            "/api/datasets/upload",
+            json={"filename": "one_col.csv", "csv_content": "only_one_col\n1\n2\n"},
+        )
+        assert malformed.status_code == 400

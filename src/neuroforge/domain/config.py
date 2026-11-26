@@ -1,8 +1,10 @@
 """Strict Phase 1 configuration schemas and YAML parsing."""
 
+import ipaddress
 import math
 from collections.abc import Mapping
 from typing import Annotated, Any, Final, Literal
+from urllib.parse import urlsplit
 
 import yaml
 from pydantic import (
@@ -96,6 +98,47 @@ def _require_finite_float(value: float, field_name: str) -> float:
     if not math.isfinite(value):
         raise ValueError(f"{field_name} must be a finite number.")
     return value
+
+
+def validate_llm_base_url(value: str) -> str:
+    """Validate an external LLM endpoint URL against unsafe schemes, creds, and SSRF targets."""
+    cleaned = _require_non_empty_str(value, "agent.llm_base_url")
+    parsed = urlsplit(cleaned)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError(
+            f"Unsupported LLM base URL scheme '{parsed.scheme}'. Only 'https' or loopback "
+            "'http' URLs are allowed."
+        )
+    if parsed.username or parsed.password:
+        raise ValueError("LLM base URL must not contain embedded credentials.")
+    if parsed.query or parsed.fragment:
+        raise ValueError("LLM base URL must not contain query parameters or URL fragments.")
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("LLM base URL must include a valid hostname.")
+
+    is_loopback = host == "localhost"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+    except ValueError:
+        ip_obj = None
+
+    if ip_obj is not None:
+        is_loopback = ip_obj.is_loopback
+        if ip_obj.is_link_local or ip_obj.is_unspecified or ip_obj.is_multicast:
+            raise ValueError(
+                f"LLM base URL host '{host}' targets a disallowed link-local/unspecified address."
+            )
+
+    if scheme == "http" and not is_loopback:
+        raise ValueError(
+            "Plaintext 'http://' LLM base URLs are only permitted for loopback hosts "
+            "(localhost, 127.0.0.1, ::1); use 'https://' for remote endpoints."
+        )
+
+    return cleaned.rstrip("/")
 
 
 NonBoolInt = Annotated[int, BeforeValidator(_reject_bool_for_number)]
@@ -525,6 +568,13 @@ class AgentConfig(BaseModel):
         if not (1 <= value <= 5):
             raise ValueError("agent.max_consecutive_invalid_proposals must be between 1 and 5.")
         return value
+
+    @field_validator("llm_base_url")
+    @classmethod
+    def _validate_llm_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_llm_base_url(value)
 
 
 class RunConfig(BaseModel):
