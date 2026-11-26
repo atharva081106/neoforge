@@ -24,6 +24,8 @@ from neuroforge.data import (
 from neuroforge.domain import (
     SELECTION_POLICY,
     ArtifactIntegrityError,
+    BenchmarkComparisonReport,
+    BenchmarkProtocolConfig,
     ConfigValidationError,
     DatasetProfileReport,
     ErrorRecord,
@@ -44,6 +46,7 @@ from neuroforge.domain import (
 )
 from neuroforge.ml import (
     build_validation_diagnostics,
+    optimize_and_benchmark_experiment,
     predict_positive_probabilities,
     resolve_search_space,
     run_optuna_search,
@@ -76,6 +79,7 @@ class SuiteExecutionOutput:
     dataset_profile: DatasetProfileReport
     hpo_summaries: list[dict[str, Any]] = field(default_factory=list)
     selected_diagnostics: EvaluationDiagnosticsReport | None = None
+    benchmark_reports: dict[str, BenchmarkComparisonReport] = field(default_factory=dict)
 
 
 def _get_git_commit_hash() -> str | None:
@@ -356,9 +360,52 @@ def _execute_single_candidate(
                 positive_class=str(effective_config.dataset.positive_class),
                 threshold=effective_config.objective.threshold,
             )
+        record.validation_report = val_report
+        if effective_config.execution.benchmark_enabled:
+            bench_report = optimize_and_benchmark_experiment(
+                exp_dir,
+                X_val=X_val,
+                y_val=y_val,
+                model_family=model_family,
+                objective=effective_config.objective,
+                positive_class=str(effective_config.dataset.positive_class),
+                threshold=val_report.threshold,
+                manifest=artifact_manifest,
+                protocol=effective_config.execution.benchmark_protocol,
+            )
+            best_opt = next(
+                (
+                    opt
+                    for opt in bench_report.optimizations
+                    if opt.strategy == bench_report.best_accepted_variant
+                ),
+                None,
+            )
+            best_bm = (
+                best_opt.benchmark
+                if best_opt is not None and best_opt.benchmark is not None
+                else bench_report.baseline_benchmark
+            )
+            record.benchmark_summary = {
+                "baseline_p95_ms": bench_report.baseline_benchmark.warm_p95_ms,
+                "baseline_size_mb": bench_report.baseline_benchmark.serialized_model_size_mb,
+                "baseline_peak_memory_mb": bench_report.baseline_benchmark.peak_tracemalloc_mb,
+                "best_variant": bench_report.best_accepted_variant,
+                "best_p95_ms": best_bm.warm_p95_ms,
+                "best_size_mb": best_bm.serialized_model_size_mb,
+                "best_cold_start_ms": best_bm.cold_start_ms,
+                "best_peak_memory_mb": best_bm.peak_tracemalloc_mb,
+                "best_rss_mb": best_bm.process_rss_mb,
+            }
+            _append_log(
+                record,
+                f"BENCHMARKED: baseline p95={bench_report.baseline_benchmark.warm_p95_ms:.3f}ms "
+                f"({bench_report.baseline_benchmark.serialized_model_size_mb:.4f} MB), "
+                f"best={bench_report.best_accepted_variant} p95={best_bm.warm_p95_ms:.3f}ms "
+                f"({best_bm.serialized_model_size_mb:.4f} MB).",
+            )
         constraint_evals = evaluate_constraints(val_report, effective_config.objective.constraints)
 
-        record.validation_report = val_report
         record.constraint_results = constraint_evals
         record.feasible = all(item.passed for item in constraint_evals)
         record = transition_experiment(
@@ -771,6 +818,17 @@ def run_experiment_suite(
         config_snapshot_yaml=config_snapshot_yaml,
     )
 
+    benchmark_reports: dict[str, BenchmarkComparisonReport] = {}
+    if effective_config.execution.benchmark_enabled:
+        import json as _json
+
+        for rec in final_records:
+            bm_path = suite_dir / "experiments" / rec.experiment_id / "benchmark_report.json"
+            if bm_path.is_file():
+                benchmark_reports[rec.experiment_id] = BenchmarkComparisonReport.model_validate(
+                    _json.loads(bm_path.read_text(encoding="utf-8"))
+                )
+
     all_warnings = list(loaded.warnings) + list(dict.fromkeys(mlflow_warnings))
     return SuiteExecutionOutput(
         suite_dir=suite_dir,
@@ -780,16 +838,17 @@ def run_experiment_suite(
         dataset_profile=dataset_profile,
         hpo_summaries=hpo_summaries,
         selected_diagnostics=selected_diagnostics,
+        benchmark_reports=benchmark_reports,
     )
 
 
-def diagnose_experiment(
+def _load_experiment_context(
     suite_dir: Path,
     experiment_id: str,
     *,
     data_override: Path | None = None,
-) -> EvaluationDiagnosticsReport:
-    """Run validation-only Phase 5 evaluation and failure diagnostics for a tracked experiment."""
+) -> tuple[RunConfig, ExperimentRecord, DatasetSplit, Path]:
+    """Validate suite/experiment paths, split data, and verify artifact manifest."""
     suite_path = Path(suite_dir).resolve()
     if not suite_path.is_dir():
         raise PersistenceError(f"Suite directory not found: '{suite_path}'.")
@@ -824,9 +883,25 @@ def diagnose_experiment(
     manifest = load_artifact_manifest(exp_dir)
     if manifest != record.artifact_manifest:
         raise ArtifactIntegrityError(
-            f"Artifact manifest mismatch for '{experiment_id}' during diagnostics."
+            f"Artifact manifest mismatch for '{experiment_id}'."
         )
-    pipeline = load_verified_model_artifact(exp_dir, manifest)
+    return run_config, record, split, exp_dir
+
+
+def diagnose_experiment(
+    suite_dir: Path,
+    experiment_id: str,
+    *,
+    data_override: Path | None = None,
+) -> EvaluationDiagnosticsReport:
+    """Run validation-only Phase 5 evaluation and failure diagnostics for a tracked experiment."""
+    run_config, record, split, exp_dir = _load_experiment_context(
+        suite_dir,
+        experiment_id,
+        data_override=data_override,
+    )
+    assert record.artifact_manifest is not None
+    pipeline = load_verified_model_artifact(exp_dir, record.artifact_manifest)
 
     threshold_used = (
         record.validation_report.threshold
@@ -853,3 +928,35 @@ def diagnose_experiment(
     )
     atomic_write_json(exp_dir / "diagnostics.json", report)
     return report
+
+
+def benchmark_experiment(
+    suite_dir: Path,
+    experiment_id: str,
+    *,
+    protocol: BenchmarkProtocolConfig | None = None,
+    data_override: Path | None = None,
+) -> BenchmarkComparisonReport:
+    """Run Phase 6 latency/size/memory benchmarking and ONNX/compression optimization."""
+    run_config, record, split, exp_dir = _load_experiment_context(
+        suite_dir,
+        experiment_id,
+        data_override=data_override,
+    )
+    assert record.artifact_manifest is not None
+    threshold_used = (
+        record.validation_report.threshold
+        if record.validation_report is not None
+        else run_config.objective.threshold
+    )
+    return optimize_and_benchmark_experiment(
+        exp_dir,
+        X_val=split.X_val,
+        y_val=split.y_val,
+        model_family=record.model_family or "unknown",
+        objective=run_config.objective,
+        positive_class=str(run_config.dataset.positive_class),
+        threshold=threshold_used,
+        manifest=record.artifact_manifest,
+        protocol=protocol or run_config.execution.benchmark_protocol,
+    )

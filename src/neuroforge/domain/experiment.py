@@ -261,6 +261,7 @@ class ExperimentRecord(BaseModel):
     preprocessing_summary: dict[str, Any] = Field(default_factory=dict)
     logs: list[str] = Field(default_factory=list)
     tracking_warnings: list[str] = Field(default_factory=list)
+    benchmark_summary: dict[str, Any] | None = None
 
     @field_validator("schema_version")
     @classmethod

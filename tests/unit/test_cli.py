@@ -72,6 +72,7 @@ def test_cli_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "neuroforge" in result.stdout.lower()
+    assert "benchmark" in result.stdout
     assert "diagnose" in result.stdout
     assert "history" in result.stdout
     assert "profile" in result.stdout
@@ -315,3 +316,23 @@ def test_cli_history_show_and_reproduce_workflow(tmp_path: Path) -> None:
     assert "Hypotheses:" in diag_res.output
     assert "Limitations:" in diag_res.output
     assert diag_json.is_file()
+
+    bench_json = tmp_path / "bench.json"
+    bench_res = runner.invoke(
+        app,
+        [
+            "benchmark",
+            str(suite_dir),
+            "exp_001_logistic_regression",
+            "--warmup",
+            "2",
+            "--runs",
+            "10",
+            "--output",
+            str(bench_json),
+        ],
+    )
+    assert bench_res.exit_code == 0, bench_res.output
+    assert "Baseline [joblib]:" in bench_res.output
+    assert "Best Accepted Variant:" in bench_res.output
+    assert bench_json.is_file()

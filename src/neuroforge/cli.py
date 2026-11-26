@@ -8,12 +8,14 @@ import typer
 from neuroforge import __version__
 from neuroforge.app import (
     SuiteExecutionOutput,
+    benchmark_experiment,
     diagnose_experiment,
     reproduce_experiment,
     run_experiment_suite,
 )
 from neuroforge.data import load_and_validate_dataset, profile_dataset
 from neuroforge.domain import (
+    BenchmarkProtocolConfig,
     DatasetConfig,
     DatasetProfileReport,
     EvaluationReport,
@@ -562,3 +564,68 @@ def diagnose_cmd(
         typer.echo(f"  - {lim}")
     if output is not None:
         typer.echo(f"Diagnostics JSON: {output.resolve()}")
+
+
+@app.command("benchmark")
+def benchmark_cmd(
+    suite_dir: Path = typer.Argument(..., help="Path to the persisted suite directory."),
+    experiment_id: str = typer.Argument(..., help="Experiment ID inside the suite."),
+    batch_size: int = typer.Option(1, "--batch-size", min=1, max=4096),
+    warmup: int = typer.Option(20, "--warmup", min=0, max=1000),
+    runs: int = typer.Option(100, "--runs", min=5, max=5000),
+    threads: int = typer.Option(1, "--threads", min=1, max=32),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        help="Optional explicit output path for benchmark_report JSON.",
+    ),
+    data: Path | None = typer.Option(
+        None,
+        "--data",
+        help="Optional override path to the dataset CSV.",
+    ),
+) -> None:
+    """Run Phase 6 latency/size/memory benchmarking and ONNX/compression optimization."""
+    try:
+        protocol = BenchmarkProtocolConfig(
+            batch_size=batch_size,
+            warmup_runs=warmup,
+            measurement_runs=runs,
+            thread_count=threads,
+        )
+        report = benchmark_experiment(
+            suite_dir,
+            experiment_id,
+            protocol=protocol,
+            data_override=data,
+        )
+        if output is not None:
+            atomic_write_json(output.resolve(), report)
+    except (NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    base = report.baseline_benchmark
+    typer.echo(f"Benchmark ({report.experiment_id}, model={report.model_family}):")
+    typer.echo(
+        f"  Protocol: batch_size={base.protocol.batch_size}, warmup={base.protocol.warmup_runs}, "
+        f"runs={base.protocol.measurement_runs}, threads={base.protocol.thread_count}"
+    )
+    typer.echo(
+        f"  Baseline [joblib]: size={base.serialized_model_size_mb:.4f} MB, "
+        f"cold={base.cold_start_ms:.3f} ms, p50={base.warm_p50_ms:.3f} ms, "
+        f"p95={base.warm_p95_ms:.3f} ms, p99={base.warm_p99_ms:.3f} ms, "
+        f"peak_mem={base.peak_tracemalloc_mb:.4f} MB"
+    )
+    typer.echo("Optimizations:")
+    for opt in report.optimizations:
+        p95_str = f"{opt.benchmark.warm_p95_ms:.3f} ms" if opt.benchmark else "n/a"
+        size_str = f"{opt.benchmark.serialized_model_size_mb:.4f} MB" if opt.benchmark else "n/a"
+        diff_str = f"{opt.max_abs_prob_diff:.2e}" if opt.max_abs_prob_diff is not None else "n/a"
+        typer.echo(
+            f"  - {opt.strategy} [{opt.status}, accepted={opt.accepted}]: "
+            f"p95={p95_str}, size={size_str}, max_diff={diff_str} | {opt.reason}"
+        )
+    typer.echo(f"Best Accepted Variant: {report.best_accepted_variant}")
+    if output is not None:
+        typer.echo(f"Benchmark JSON:        {output.resolve()}")

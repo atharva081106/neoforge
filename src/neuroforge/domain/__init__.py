@@ -1,5 +1,11 @@
 """Pure domain models, policies, metrics, and selection logic for NeuroForge."""
 
+from neuroforge.domain.benchmark import (
+    BenchmarkComparisonReport,
+    BenchmarkProtocolConfig,
+    OptimizationOutcome,
+    RuntimeBenchmarkResult,
+)
 from neuroforge.domain.config import (
     SAFE_SEARCH_BOUNDS,
     SCHEMA_VERSION,
@@ -71,6 +77,8 @@ __all__ = [
     "ALLOWED_TRANSITIONS",
     "ArtifactIntegrityError",
     "ArtifactManifest",
+    "BenchmarkComparisonReport",
+    "BenchmarkProtocolConfig",
     "CalibrationBin",
     "CategoricalStats",
     "ColumnProfile",
@@ -101,9 +109,11 @@ __all__ = [
     "NeuroForgeError",
     "NumericDistributionStats",
     "ObjectiveConfig",
+    "OptimizationOutcome",
     "PersistenceError",
     "QualityFinding",
     "RunConfig",
+    "RuntimeBenchmarkResult",
     "SAFE_SEARCH_BOUNDS",
     "SCHEMA_VERSION",
     "SELECTION_POLICY",

@@ -202,6 +202,16 @@ This file tracks significant architectural and engineering decisions. Proposed d
 
 **Revisit trigger:** None (all three phases remain required before Phase 9).
 
+## D-025 — Measured ONNX estimator export, joblib compression, and explicit quantization boundaries
+
+**Status:** Accepted (Phase 6)
+
+**Decision:** Support `onnxruntime` inference optimization by exporting fitted estimators via `skl2onnx` paired with the deterministic preprocessing transform (`preprocessor.joblib` + `model.onnx` with `ORT_ENABLE_ALL`), plus `joblib` zlib-compressed artifact optimization, while rejecting unsupported conversions/quantization honestly with measured evidence.
+
+**Rationale:** Empirical testing against `scikit-learn==1.7.2`, `skl2onnx==1.20.0`, and `onnx==1.23.2` verified that: (1) `FunctionTransformer` inside preprocessing pipelines is unsupported by `skl2onnx`; (2) exporting the fitted estimator directly succeeds with `<1e-6` probability parity for `logistic_regression` and `random_forest`, whereas `hist_gradient_boosting` currently fails converter node creation (`uint32` `TreeEnsembleClassifier` attribute); and (3) `onnxruntime.quantization.quantize_dynamic` only targets `MatMul`/`Conv` nodes and does not apply to `LinearClassifier`/`TreeEnsembleClassifier` graphs. Every optimization is accepted only after verified prediction parity and measured latency/size comparison.
+
+**Revisit trigger:** Upgrading `skl2onnx` / `onnx` if future releases fix `HistGradientBoostingClassifier` conversion.
+
 ## Decision Template
 
 ### ID / Title

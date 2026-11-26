@@ -1,5 +1,6 @@
-"""Model preprocessing, estimator registry, training execution, Optuna HPO, and diagnostics."""
+"""Preprocessing, estimator registry, training, Optuna HPO, diagnostics, and optimization."""
 
+from neuroforge.ml.benchmark import benchmark_joblib_pipeline, benchmark_onnx_bundle
 from neuroforge.ml.diagnostics import build_validation_diagnostics, tune_validation_threshold
 from neuroforge.ml.hpo import (
     DEFAULT_SEARCH_SPACES,
@@ -9,6 +10,7 @@ from neuroforge.ml.hpo import (
     resolve_search_space,
     run_optuna_search,
 )
+from neuroforge.ml.optimizer import optimize_and_benchmark_experiment
 from neuroforge.ml.preprocessing import PreprocessorSpec, build_preprocessor
 from neuroforge.ml.registry import build_estimator, validate_model_params
 from neuroforge.ml.trainer import (
@@ -23,10 +25,13 @@ __all__ = [
     "ModelHpoSummary",
     "PreprocessorSpec",
     "TrainedModelResult",
+    "benchmark_joblib_pipeline",
+    "benchmark_onnx_bundle",
     "build_estimator",
     "build_preprocessor",
     "build_validation_diagnostics",
     "compute_optuna_constraint_violations",
+    "optimize_and_benchmark_experiment",
     "predict_positive_probabilities",
     "resolve_search_space",
     "run_optuna_search",

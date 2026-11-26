@@ -1,9 +1,9 @@
 # NeuroForge — Current Project Status
 
-**Status:** Phase 5 Complete & Verified — Starting Phase 6 (Model Optimization and Benchmarking)  
-**Implementation:** Phases 1–5 complete and verified  
-**Current gate:** Phase 6 — Model Optimization and Benchmarking  
-**Last verified commit:** `faa66b0` (Phase 5 commit immediately following)
+**Status:** Phase 6 Complete & Verified — Starting Phase 7 (Constraint-Based Model Selection & Pareto)  
+**Implementation:** Phases 1–6 complete and verified  
+**Current gate:** Phase 7 — Constraint-Based Model Selection and Pareto Analysis  
+**Last verified commit:** `9f4fd26` (Phase 6 commit immediately following)
 
 ## Current Vision
 
@@ -11,30 +11,19 @@ Build an evidence-grounded autonomous ML experimentation and engineering platfor
 
 ## Completed
 
-### Phase 0 (`2ede8b2`)
-- Governance/spec baseline at repository root, Git (`main`), Python 3.11.15 `.venv` via `uv`, `D-001`–`D-020`.
+### Phases 0–5 (`2ede8b2`..`9f4fd26`)
+- Core deterministic ML execution engine, Dataset Intelligence profiler, SQLite + optional MLflow tracking & reproducibility verification, constrained Optuna HPO, validation-only evaluation/calibration/threshold/failure diagnostics.
 
-### Phase 1 (`ff206d4`..`4d707c4`)
-- Pure domain layer, CSV ingestion/fingerprinting/validation, 3-way stratified split, model-specific pipelines, atomic JSON + SHA-256 `joblib` store, serial runner (`D-017`), CLI `run`, 169 tests.
+### Phase 6 — Model Optimization and Benchmarking (Verified)
+- `D-025`: Installed `skl2onnx==1.20.0`, `onnxruntime==1.32.0`, `psutil==7.2.2` in `.venv`.
+- Implemented repeatable inference benchmark runner (`src/neuroforge/ml/benchmark.py`): cold-start ms (verified artifact load + first inference), warm `p50`/`p95`/`p99`/mean ms, throughput, serialized size MB, dedicated-pass `tracemalloc` peak memory MB, process RSS MB, hardware & protocol metadata.
+- Implemented optimization engine (`src/neuroforge/ml/optimizer.py`): `joblib_zlib`, `onnx_runtime` (`preprocessor.joblib` + `model.onnx` with `ORT_ENABLE_ALL`), honest `UNSUPPORTED` reporting for `HistGradientBoostingClassifier` (`skl2onnx` issue) and `onnx_dynamic_quantization` on non-`MatMul`/`Conv` graphs, validation probability parity checks, and acceptance policy.
+- Integrated `benchmark_enabled` into `runner.py` (`benchmark_report.json` + `ExperimentRecord.benchmark_summary`) and added `neuroforge benchmark` CLI command.
+- **Verification Evidence:** `349 passed, 6 warnings in 57.86s` (`pytest`), `ruff check .` passed, `ruff format --check .` clean.
 
-### Phase 2 (`c408355`)
-- `D-021`: Pandas + Pydantic profiler (`dataset_profile.json`), categorized findings, `LEAKAGE_LIMITATIONS`, `neuroforge profile` CLI, 208 tests.
+## Next Task (Phase 7)
 
-### Phase 3 (`e37111f`)
-- `D-022`: Authoritative local SQLite index (`neuroforge.db`), optional `mlflow-skinny` mirror adapter, `execution.log`, `preprocessing_summary`, `neuroforge history`/`show`/`reproduce` CLI, 238 tests.
-
-### Phase 4 (`faa66b0`)
-- `D-023`: Bounded constraint-aware Optuna TPE HPO (`ml/hpo.py`), `hpo_summary.json`, trial-level persistence & reproduction, 252 tests.
-
-### Phase 5 — Evaluation and Failure Analysis (Verified)
-- `D-024`: Aligned Phases 6–8 sequence (`Optimization -> Selection/Pareto -> Agentic`).
-- Pure domain diagnostic schemas (`domain/diagnostics.py`), validation-only threshold sweep/tuning (`ObjectiveConfig.tune_threshold`), calibration (`brier_score`, `ece`, `log_loss`, 10 reliability bins), ROC/PR curves, validation permutation feature importances, subgroup slice metrics, aggregate FP/FN error patterns, strictly separated `observations` vs `hypotheses` vs `DIAGNOSTIC_LIMITATIONS`.
-- Integrated single-verify winner evaluation + `diagnostics.json` generation into `runner.py`, `reproduce.py`, and `neuroforge diagnose` CLI.
-- **Verification Evidence:** `299 passed, 6 warnings in 45.01s` (`pytest`), `ruff check .` passed, `ruff format --check .` clean.
-
-## Next Task (Phase 6)
-
-Implement **Phase 6 — Model Optimization and Benchmarking**:
-- Evaluate and install `skl2onnx` + `onnxruntime` (and `psutil` for peak RSS measurement) inside `.venv`.
-- Implement repeatable benchmarking protocol (`cold_start_ms`, `warm p50/p95/p99`, throughput, serialized artifact size MB, peak RSS memory MB, thread count, hardware context).
-- Implement ONNX export (+ dynamic quantization where supported) for trained scikit-learn `Pipeline`s, verify numerical prediction parity vs original `joblib` pipeline, measure actual speed/size/quality trade-offs, and enforce optimization acceptance policy.
+Implement **Phase 7 — Constraint-Based Model Selection and Pareto Analysis**:
+- Unlock operational constraints (`p95_inference_latency_ms`, `serialized_model_size_mb`, `peak_memory_mb`, `cold_start_ms`) in `ConstraintSpec` (`D-016` Phase 7 transition).
+- Extend `evaluate_constraints` & `select_candidate` (`domain/selection.py`) to evaluate predictive + measured operational constraints together, auto-trigger benchmarking when operational constraints/Pareto objectives exist, compute multi-objective Pareto frontier (`ParetoEntry`), and persist `selection_report.json`.
+- Update `ml/hpo.py` constraint violation evaluation to incorporate `benchmark_summary` when available.

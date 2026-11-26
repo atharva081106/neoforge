@@ -19,6 +19,7 @@ from pydantic import (
     model_validator,
 )
 
+from neuroforge.domain.benchmark import BenchmarkProtocolConfig
 from neuroforge.domain.errors import ConfigValidationError
 
 SCHEMA_VERSION: Final[str] = "1.0"
@@ -297,6 +298,8 @@ class ExecutionConfig(BaseModel):
     tracking_db_path: StrictStr | None = None
     mlflow_tracking_uri: StrictStr | None = None
     mlflow_strict: StrictBool = False
+    benchmark_enabled: StrictBool = False
+    benchmark_protocol: BenchmarkProtocolConfig = Field(default_factory=BenchmarkProtocolConfig)
 
     @field_validator("models")
     @classmethod

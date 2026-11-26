@@ -479,3 +479,43 @@ def test_end_to_end_diagnostics_and_validation_threshold_tuning(tmp_path: Path) 
     repro = reproduce_experiment(output.suite_dir, winner_id, retrain=True)
     assert repro.reproducible is True
     assert repro.retrained_metrics_matched is True
+
+
+def test_end_to_end_benchmark_enabled_suite_populates_metrics(tmp_path: Path) -> None:
+    from neuroforge.domain import BenchmarkProtocolConfig
+
+    out_dir = tmp_path / "bench_runs"
+    config = RunConfig(
+        dataset=DatasetConfig(path=str(FIXTURE_CSV), target="churn", positive_class="yes"),
+        split=SplitConfig(
+            strategy="stratified_random",
+            train_ratio=0.70,
+            val_ratio=0.15,
+            test_ratio=0.15,
+            seed=42,
+            acknowledge_iid=True,
+        ),
+        objective=ObjectiveConfig(metric="recall", direction="maximize", threshold=0.5),
+        execution=ExecutionConfig(
+            models=["logistic_regression", "random_forest"],
+            seed=42,
+            concurrency=1,
+            n_jobs=1,
+            output_dir=str(out_dir),
+            benchmark_enabled=True,
+            benchmark_protocol=BenchmarkProtocolConfig(
+                batch_size=1,
+                warmup_runs=2,
+                measurement_runs=10,
+                thread_count=1,
+            ),
+        ),
+    )
+
+    output = run_experiment_suite(config)
+    assert len(output.benchmark_reports) == 2
+    for exp in output.experiments:
+        assert exp.benchmark_summary is not None
+        assert exp.benchmark_summary["baseline_p95_ms"] >= 0.0
+        assert exp.benchmark_summary["best_size_mb"] > 0.0
+        assert (output.suite_dir / "experiments" / exp.experiment_id / "benchmark_report.json").is_file()
