@@ -212,6 +212,16 @@ This file tracks significant architectural and engineering decisions. Proposed d
 
 **Revisit trigger:** Upgrading `skl2onnx` / `onnx` if future releases fix `HistGradientBoostingClassifier` conversion.
 
+## D-026 — LangGraph bounded stateful planner with deterministic validation gate
+
+**Status:** Accepted (Phase 8)
+
+**Decision:** Implement Phase 8 agentic experimentation using `langgraph.graph.StateGraph` over a strictly read-only validation/profile tool layer (`AgentToolBox`), with every proposal validated deterministically before execution and supporting both a zero-API `EvidenceHeuristicPlanner` and an optional `OpenAICompatiblePlanner` (mocked in CI).
+
+**Rationale:** `LangGraph` (`MIT` license) provides clean stateful looping, conditional routing for invalid-proposal retries and stop conditions, and clear separation between agent proposal generation and deterministic validator/executor nodes (`D-001`, `D-006`, `D-017`). Including an offline evidence-heuristic planner keeps local execution reproducible without paid cloud APIs (`PROJECT_MASTER_SPEC.md` NFR-01).
+
+**Revisit trigger:** Multi-turn human-in-the-loop checkpoints in UI workflows (Phase 10).
+
 ## Decision Template
 
 ### ID / Title

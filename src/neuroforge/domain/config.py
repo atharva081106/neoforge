@@ -492,6 +492,41 @@ class HpoConfig(BaseModel):
         return self
 
 
+class AgentConfig(BaseModel):
+    """Bounded Phase 8 agentic experimentation configuration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: StrictBool = False
+    backend: Literal["heuristic", "openai_compatible"] = "heuristic"
+    max_iterations: NonBoolInt = 6
+    max_total_experiments: NonBoolInt = 15
+    max_consecutive_invalid_proposals: NonBoolInt = 2
+    llm_model: StrictStr = "gpt-4o-mini"
+    llm_base_url: StrictStr | None = None
+
+    @field_validator("max_iterations")
+    @classmethod
+    def _validate_max_iterations(cls, value: int) -> int:
+        if not (1 <= value <= 30):
+            raise ValueError("agent.max_iterations must be between 1 and 30.")
+        return value
+
+    @field_validator("max_total_experiments")
+    @classmethod
+    def _validate_max_total_experiments(cls, value: int) -> int:
+        if not (1 <= value <= 100):
+            raise ValueError("agent.max_total_experiments must be between 1 and 100.")
+        return value
+
+    @field_validator("max_consecutive_invalid_proposals")
+    @classmethod
+    def _validate_max_invalid(cls, value: int) -> int:
+        if not (1 <= value <= 5):
+            raise ValueError("agent.max_consecutive_invalid_proposals must be between 1 and 5.")
+        return value
+
+
 class RunConfig(BaseModel):
     """Top-level validated NeuroForge experiment suite configuration."""
 
@@ -503,6 +538,7 @@ class RunConfig(BaseModel):
     objective: ObjectiveConfig
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
     hpo: HpoConfig = Field(default_factory=HpoConfig)
+    agent: AgentConfig = Field(default_factory=AgentConfig)
 
     @field_validator("schema_version")
     @classmethod

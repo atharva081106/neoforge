@@ -72,9 +72,11 @@ def test_cli_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "neuroforge" in result.stdout.lower()
+    assert "agent-run" in result.stdout
     assert "benchmark" in result.stdout
     assert "diagnose" in result.stdout
     assert "history" in result.stdout
+    assert "interpret" in result.stdout
     assert "profile" in result.stdout
     assert "reproduce" in result.stdout
     assert "run" in result.stdout
@@ -336,3 +338,42 @@ def test_cli_history_show_and_reproduce_workflow(tmp_path: Path) -> None:
     assert "Baseline [joblib]:" in bench_res.output
     assert "Best Accepted Variant:" in bench_res.output
     assert bench_json.is_file()
+
+
+def test_cli_interpret_and_agent_run(tmp_path: Path) -> None:
+    interp_res = runner.invoke(
+        app,
+        [
+            "interpret",
+            "Build a customer churn classifier. Maximize recall while maintaining "
+            "precision >= 75%, p95 inference latency <= 100 ms, and serialized "
+            "model size <= 100 MB.",
+            "--data",
+            str(FIXTURE_CSV),
+        ],
+    )
+    assert interp_res.exit_code == 0, interp_res.output
+    assert "Objective:  maximize recall" in interp_res.output
+    assert "Target:     churn" in interp_res.output
+    assert "Requires Confirmation: True" in interp_res.output
+    assert "precision >= 0.75" in interp_res.output
+
+    cfg_path = tmp_path / "agent.yaml"
+    out_dir = tmp_path / "agent_runs"
+    _write_sample_config(cfg_path, dataset_path=str(FIXTURE_CSV))
+    agent_res = runner.invoke(
+        app,
+        [
+            "agent-run",
+            "--config",
+            str(cfg_path),
+            "--output-dir",
+            str(out_dir),
+            "--max-iterations",
+            "3",
+        ],
+    )
+    assert agent_res.exit_code == 0, agent_res.output
+    assert "Agent Planning (heuristic):" in agent_res.output
+    suite_dir = next(out_dir.glob("suite_*"))
+    assert (suite_dir / "decision_trace.json").is_file()

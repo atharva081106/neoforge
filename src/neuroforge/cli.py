@@ -6,6 +6,7 @@ from pathlib import Path
 import typer
 
 from neuroforge import __version__
+from neuroforge.agent import interpret_objective_text
 from neuroforge.app import (
     SuiteExecutionOutput,
     benchmark_experiment,
@@ -15,6 +16,7 @@ from neuroforge.app import (
 )
 from neuroforge.data import load_and_validate_dataset, profile_dataset
 from neuroforge.domain import (
+    AgentDecisionTrace,
     BenchmarkProtocolConfig,
     DatasetConfig,
     DatasetProfileReport,
@@ -118,7 +120,18 @@ def _echo_suite_summary(output: SuiteExecutionOutput, primary_metric: str) -> No
             f"Validation Diagnostics: brier={brier_s}, ece={ece_s}, "
             f"threshold_used={diag.threshold_used:.2f}, recommended_threshold={rec_t}"
         )
+    if output.decision_trace is not None:
+        _echo_agent_trace_summary(output.decision_trace)
     _echo_artifact_trust_notice(output.experiments, selection.selected_experiment_id)
+
+
+def _echo_agent_trace_summary(trace: AgentDecisionTrace) -> None:
+    executed = sum(1 for step in trace.steps if step.executed_experiment_id is not None)
+    rejected = sum(1 for step in trace.steps if not step.validation.valid)
+    typer.echo(
+        f"Agent Planning ({trace.planner_backend}): steps={len(trace.steps)}, "
+        f"executed={executed}, rejected={rejected}, stop_reason={trace.stop_reason}"
+    )
 
 
 def _echo_test_evaluation(test_report: EvaluationReport | None) -> None:
@@ -634,3 +647,94 @@ def benchmark_cmd(
     typer.echo(f"Best Accepted Variant: {report.best_accepted_variant}")
     if output is not None:
         typer.echo(f"Benchmark JSON:        {output.resolve()}")
+
+
+@app.command("interpret")
+def interpret_cmd(
+    objective_text: str = typer.Argument(
+        ...,
+        help="Natural-language ML engineering objective to draft into structured config.",
+    ),
+    data: Path | None = typer.Option(
+        None,
+        "--data",
+        help="Optional CSV path to match column names for target guessing.",
+    ),
+) -> None:
+    """Draft a structured ObjectiveDraftProposal from natural language (proposal only)."""
+    columns: list[str] | None = None
+    if data is not None:
+        try:
+            header_line = data.resolve().read_text(encoding="utf-8").splitlines()[0]
+            columns = [c.strip().strip('"').strip("'") for c in header_line.split(",") if c.strip()]
+        except (OSError, IndexError, UnicodeDecodeError) as exc:
+            typer.echo(f"Error: Could not read CSV header from '{data}': {exc}", err=True)
+            raise typer.Exit(code=1) from exc
+
+    try:
+        draft = interpret_objective_text(objective_text, available_columns=columns)
+    except NeuroForgeError as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Objective:  {draft.direction} {draft.objective_metric}")
+    typer.echo(f"Target:     {draft.target_guess or 'unresolved'}")
+    typer.echo(f"Positive:   {draft.positive_class_guess or 'unresolved'}")
+    typer.echo(f"Requires Confirmation: {draft.requires_owner_confirmation}")
+    if draft.constraints:
+        typer.echo("Proposed Constraints:")
+        for c in draft.constraints:
+            typer.echo(f"  - {c['metric']} {c['operator']} {c['threshold']}")
+    if draft.assumptions:
+        typer.echo("Assumptions:")
+        for a in draft.assumptions:
+            typer.echo(f"  - {a}")
+    if draft.ambiguities:
+        typer.echo("Ambiguities:")
+        for amb in draft.ambiguities:
+            typer.echo(f"  - {amb}")
+
+
+@app.command("agent-run")
+def agent_run_cmd(
+    config: Path = typer.Option(..., "--config", help="Path to the YAML RunConfig file."),
+    data: Path | None = typer.Option(
+        None,
+        "--data",
+        help="Optional CSV dataset path overriding dataset.path in config.",
+    ),
+    output_dir: Path | None = typer.Option(
+        None,
+        "--output-dir",
+        help="Optional output directory overriding execution.output_dir in config.",
+    ),
+    max_iterations: int | None = typer.Option(
+        None,
+        "--max-iterations",
+        min=1,
+        max=30,
+        help="Optional override for agent.max_iterations.",
+    ),
+) -> None:
+    """Execute bounded LangGraph agentic experimentation suite on validation data."""
+    try:
+        resolved_config_path = config.resolve()
+        yaml_text = resolved_config_path.read_text(encoding="utf-8")
+        run_config = load_run_config_from_yaml(yaml_text)
+        agent_updates: dict[str, object] = {"enabled": True}
+        if max_iterations is not None:
+            agent_updates["max_iterations"] = max_iterations
+        agent_cfg = run_config.model_copy(
+            update={"agent": run_config.agent.model_copy(update=agent_updates)}
+        )
+        output = run_experiment_suite(
+            agent_cfg,
+            data_path=data,
+            config_base_dir=resolved_config_path.parent,
+            output_dir=output_dir,
+        )
+    except (OSError, UnicodeDecodeError, NeuroForgeError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    _echo_suite_summary(output, primary_metric=agent_cfg.objective.metric)

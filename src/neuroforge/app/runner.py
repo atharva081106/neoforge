@@ -14,6 +14,7 @@ from typing import Any
 
 import yaml
 
+from neuroforge.agent import PlannerBackend, run_agentic_planning_loop
 from neuroforge.data import (
     DatasetSplit,
     LoadedDataset,
@@ -24,6 +25,7 @@ from neuroforge.data import (
 from neuroforge.domain import (
     SELECTION_POLICY,
     SUPPORTED_OPERATIONAL_METRICS,
+    AgentDecisionTrace,
     ArtifactIntegrityError,
     BenchmarkComparisonReport,
     BenchmarkProtocolConfig,
@@ -81,6 +83,7 @@ class SuiteExecutionOutput:
     hpo_summaries: list[dict[str, Any]] = field(default_factory=list)
     selected_diagnostics: EvaluationDiagnosticsReport | None = None
     benchmark_reports: dict[str, BenchmarkComparisonReport] = field(default_factory=dict)
+    decision_trace: AgentDecisionTrace | None = None
 
 
 def _get_git_commit_hash() -> str | None:
@@ -177,7 +180,9 @@ def _should_run_benchmarks(config: RunConfig) -> bool:
         return True
     if any(c.metric in SUPPORTED_OPERATIONAL_METRICS for c in config.objective.constraints):
         return True
-    return any(p.metric in SUPPORTED_OPERATIONAL_METRICS for p in config.objective.pareto_objectives)
+    return any(
+        p.metric in SUPPORTED_OPERATIONAL_METRICS for p in config.objective.pareto_objectives
+    )
 
 
 def _resolve_benchmark_protocol(config: RunConfig) -> BenchmarkProtocolConfig:
@@ -236,6 +241,7 @@ def _execute_single_candidate(
     tracking_db: TrackingDatabase | None,
     model_params: Mapping[str, Any] | None = None,
     seed_override: int | None = None,
+    threshold_override: float | None = None,
     trial_label: str = "baseline",
 ) -> ExperimentRecord:
     """Run lifecycle, training, artifact persistence, and validation eval for one candidate."""
@@ -356,7 +362,15 @@ def _execute_single_candidate(
 
         # D-017: candidate evaluation uses validation split only; test split remains isolated.
         y_val_prob = predict_positive_probabilities(trained.pipeline, X_val)
-        if effective_config.objective.tune_threshold:
+        if threshold_override is not None:
+            val_report = compute_binary_metrics(
+                y_val.tolist(),
+                y_val_prob,
+                split="validation",
+                positive_class=str(effective_config.dataset.positive_class),
+                threshold=threshold_override,
+            )
+        elif effective_config.objective.tune_threshold:
             selected_threshold, recommended_threshold, val_report, _ = tune_validation_threshold(
                 y_val.tolist(),
                 y_val_prob,
@@ -438,9 +452,7 @@ def _execute_single_candidate(
         )
         primary_val = val_report.metrics.get(effective_config.objective.metric)
         primary_str = (
-            f"{primary_val.value:.6g}"
-            if primary_val and primary_val.value is not None
-            else "null"
+            f"{primary_val.value:.6g}" if primary_val and primary_val.value is not None else "null"
         )
         _append_log(
             record,
@@ -654,6 +666,7 @@ def run_experiment_suite(
     config_base_dir: Path | None = None,
     output_dir: Path | None = None,
     mlflow_adapter: MLflowTrackingAdapter | None = None,
+    agent_backend: PlannerBackend | None = None,
 ) -> SuiteExecutionOutput:
     """Execute a bounded serial experiment suite with tracking and protected test evaluation."""
     if not isinstance(config, RunConfig):
@@ -801,6 +814,56 @@ def run_experiment_suite(
             {"schema_version": "1.0", "studies": hpo_summaries},
         )
 
+    decision_trace: AgentDecisionTrace | None = None
+    if effective_config.agent.enabled:
+        agent_max_total = max(
+            len(candidate_records),
+            effective_config.agent.max_total_experiments,
+        )
+
+        def _execute_agent_candidate(
+            agent_model_family: str,
+            agent_params: dict[str, Any],
+            agent_threshold: float | None,
+            agent_label: str,
+        ) -> ExperimentRecord:
+            nonlocal next_exp_index
+            exp_id = f"exp_{next_exp_index:03d}_{agent_model_family}_agent"
+            next_exp_index += 1
+            exp_dir = suite_dir / "experiments" / exp_id
+            return _execute_single_candidate(
+                suite_id=suite_id,
+                experiment_id=exp_id,
+                model_family=agent_model_family,
+                effective_config=effective_config,
+                loaded=loaded,
+                X_train=split.X_train,
+                y_train=split.y_train,
+                X_val=split.X_val,
+                y_val=split.y_val,
+                split_metadata=split.metadata,
+                environment=environment,
+                package_versions=package_versions,
+                exp_dir=exp_dir,
+                tracking_db=tracking_db,
+                model_params=agent_params or None,
+                threshold_override=agent_threshold,
+                trial_label=agent_label,
+            )
+
+        candidate_records, decision_trace = run_agentic_planning_loop(
+            suite_id=suite_id,
+            effective_config=effective_config,
+            dataset_profile=dataset_profile,
+            initial_experiments=candidate_records,
+            execute_candidate=_execute_agent_candidate,
+            backend=agent_backend,
+            max_iterations=effective_config.agent.max_iterations,
+            max_total_experiments=agent_max_total,
+            max_consecutive_invalid=effective_config.agent.max_consecutive_invalid_proposals,
+        )
+        atomic_write_json(suite_dir / "decision_trace.json", decision_trace)
+
     selection = select_candidate(candidate_records, effective_config.objective)
     final_records = _finalize_candidate_selection(
         candidate_records,
@@ -886,6 +949,7 @@ def run_experiment_suite(
         hpo_summaries=hpo_summaries,
         selected_diagnostics=selected_diagnostics,
         benchmark_reports=benchmark_reports,
+        decision_trace=decision_trace,
     )
 
 
@@ -929,9 +993,7 @@ def _load_experiment_context(
     split = create_dataset_split(loaded, run_config.split)
     manifest = load_artifact_manifest(exp_dir)
     if manifest != record.artifact_manifest:
-        raise ArtifactIntegrityError(
-            f"Artifact manifest mismatch for '{experiment_id}'."
-        )
+        raise ArtifactIntegrityError(f"Artifact manifest mismatch for '{experiment_id}'.")
     return run_config, record, split, exp_dir
 
 

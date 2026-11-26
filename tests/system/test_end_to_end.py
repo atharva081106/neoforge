@@ -15,6 +15,8 @@ from neuroforge.app import diagnose_experiment, reproduce_experiment, run_experi
 from neuroforge.app import runner as app_runner
 from neuroforge.cli import app
 from neuroforge.domain import (
+    AgentConfig,
+    AgentDecisionTrace,
     ArtifactIntegrityError,
     ConstraintSpec,
     DatasetConfig,
@@ -521,3 +523,45 @@ def test_end_to_end_benchmark_enabled_suite_populates_metrics(tmp_path: Path) ->
         assert (
             output.suite_dir / "experiments" / exp.experiment_id / "benchmark_report.json"
         ).is_file()
+
+
+def test_end_to_end_agentic_suite_and_decision_trace(tmp_path: Path) -> None:
+    out_dir = tmp_path / "agent_e2e_runs"
+    config = RunConfig(
+        dataset=DatasetConfig(path=str(FIXTURE_CSV), target="churn", positive_class="yes"),
+        split=SplitConfig(acknowledge_iid=True),
+        objective=ObjectiveConfig(
+            metric="recall",
+            direction="maximize",
+            threshold=0.5,
+            constraints=[
+                ConstraintSpec(metric="precision", operator=">=", threshold=0.75),
+            ],
+        ),
+        execution=ExecutionConfig(
+            models=["logistic_regression", "random_forest"],
+            seed=42,
+            concurrency=1,
+            n_jobs=1,
+            output_dir=str(out_dir),
+        ),
+        agent=AgentConfig(
+            enabled=True,
+            backend="heuristic",
+            max_iterations=3,
+            max_total_experiments=6,
+            max_consecutive_invalid_proposals=2,
+        ),
+    )
+
+    output = run_experiment_suite(config)
+    assert output.decision_trace is not None
+    assert (output.suite_dir / "decision_trace.json").is_file()
+    persisted_trace = AgentDecisionTrace.model_validate(
+        json.loads((output.suite_dir / "decision_trace.json").read_text(encoding="utf-8"))
+    )
+    assert persisted_trace == output.decision_trace
+    assert len(persisted_trace.steps) >= 1
+    assert len(output.experiments) <= 6
+    assert output.summary.selection.selected_experiment_id is not None
+    assert output.summary.final_test_report is not None

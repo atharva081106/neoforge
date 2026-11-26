@@ -1,5 +1,12 @@
 """Pure domain models, policies, metrics, and selection logic for NeuroForge."""
 
+from neuroforge.domain.agent import (
+    AgentDecisionTrace,
+    AgentExperimentProposal,
+    DecisionTraceStep,
+    ObjectiveDraftProposal,
+    ProposalValidationResult,
+)
 from neuroforge.domain.benchmark import (
     BenchmarkComparisonReport,
     BenchmarkProtocolConfig,
@@ -13,6 +20,7 @@ from neuroforge.domain.config import (
     SUPPORTED_OPERATIONAL_METRICS,
     SUPPORTED_PREDICTIVE_METRICS,
     SUPPORTED_SELECTION_METRICS,
+    AgentConfig,
     ConstraintSpec,
     DatasetConfig,
     ExecutionConfig,
@@ -84,6 +92,9 @@ from neuroforge.domain.selection import (
 
 __all__ = [
     "ALLOWED_TRANSITIONS",
+    "AgentConfig",
+    "AgentDecisionTrace",
+    "AgentExperimentProposal",
     "ArtifactIntegrityError",
     "ArtifactManifest",
     "BenchmarkComparisonReport",
@@ -100,6 +111,7 @@ __all__ = [
     "DatasetFingerprint",
     "DatasetProfileReport",
     "DatasetValidationError",
+    "DecisionTraceStep",
     "ErrorRecord",
     "EvaluationDiagnosticsReport",
     "EvaluationReport",
@@ -118,10 +130,12 @@ __all__ = [
     "NeuroForgeError",
     "NumericDistributionStats",
     "ObjectiveConfig",
+    "ObjectiveDraftProposal",
     "OptimizationOutcome",
     "ParetoEntry",
     "ParetoObjectiveSpec",
     "PersistenceError",
+    "ProposalValidationResult",
     "QualityFinding",
     "RunConfig",
     "RuntimeBenchmarkResult",

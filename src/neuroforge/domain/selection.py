@@ -173,7 +173,11 @@ def compute_pareto_frontier(
         tuple[ExperimentRecord, bool, dict[str, float | None], dict[str, float]]
     ] = []
     for record in records:
-        if record.status != ExperimentStatus.EVALUATED or record.validation_report is None:
+        if (
+            record.status != ExperimentStatus.EVALUATED
+            or record.validation_report is None
+            or record.validation_report.split != "validation"
+        ):
             continue
         is_feasible = (
             record.experiment_id in feasible_ids
