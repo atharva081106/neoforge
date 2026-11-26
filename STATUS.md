@@ -1,9 +1,9 @@
 # NeuroForge — Current Project Status
 
-**Status:** Phase 1 In Progress (Step 2 Complete; launching Steps 3 & 4)  
-**Implementation:** Phase 1 Step 1 (foundation) & Step 2 (`domain/`) complete and verified  
+**Status:** Phase 1 In Progress (Steps 1–4 Complete; starting Step 5)  
+**Implementation:** Phase 1 Steps 1–4 (`domain/`, `data/`, `ml/`, `storage/`) complete and verified  
 **Current gate:** Phase 1 — Core ML Execution Engine  
-**Last verified commit:** `ff206d4` (Step 2 commit executing now)
+**Last verified commit:** `a806428` (Steps 3–4 commits immediately following verification)
 
 ## Current Vision
 
@@ -18,21 +18,20 @@ Build an evidence-grounded autonomous ML experimentation and engineering platfor
 - Phase 1 spec, architecture, and implementation plan authored under `docs/`.
 
 ### Phase 1 — Step 1 (Committed at `ff206d4`)
-- `pyproject.toml`, `.venv` packages installed (`scikit-learn==1.7.2`, `pandas==2.3.3`, `numpy==2.4.6`, `pydantic==2.14.4`, `pyyaml==6.0.4`, `joblib==1.6.0`, `typer==0.29.2`, `pytest==9.2.0`, `ruff==0.17.6`).
-- `src/neuroforge/__init__.py`, `src/neuroforge/cli.py` skeleton, `tests/unit/test_cli.py`.
+- `pyproject.toml`, `.venv` packages installed, `src/neuroforge/cli.py` skeleton, `tests/unit/test_cli.py`.
 
-### Phase 1 — Step 2 (Verified: 96 passed, ruff clean)
-- Pure domain layer (`src/neuroforge/domain/`): `errors.py`, `config.py`, `experiment.py`, `metrics.py`, `selection.py` (AST-verified zero ML/IO imports).
-- Unit tests (`tests/unit/test_domain_{config,experiment,metrics,selection}.py`): 93 domain tests + 3 CLI tests = 96 passed in `pytest`.
+### Phase 1 — Step 2 (Committed at `a806428`)
+- Pure domain layer (`src/neuroforge/domain/`): `errors.py`, `config.py`, `experiment.py`, `metrics.py`, `selection.py` + 93 unit tests.
+
+### Phase 1 — Step 3 (Verified)
+- Data ingestion, SHA-256 fingerprinting, resource/target validation, and stratified splitting (`src/neuroforge/data/`): `fingerprint.py`, `loader.py`, `splitter.py` + 29 unit/integration tests.
+
+### Phase 1 — Step 4 (Verified)
+- Model-specific preprocessing, bounded baseline registry, serial trainer, atomic JSON persistence, and SHA-256 verified `joblib` artifact store (`src/neuroforge/ml/`, `src/neuroforge/storage/`) + 27 integration tests.
 
 ## In Progress (Phase 1)
 
-- Step 3: Data layer (`src/neuroforge/data/`) + unit/integration tests
-- Step 4: ML & Storage layers (`src/neuroforge/ml/`, `src/neuroforge/storage/`) + integration tests
-
-## Pending (Phase 1)
-
-- Step 5: Application orchestrator (`src/neuroforge/app/runner.py`), full `cli.py` `run` command, synthetic CSV fixture, end-to-end system tests, and Phase 1 independent audit
+- Step 5: Application orchestrator (`src/neuroforge/app/runner.py`), full `cli.py` `run` command, synthetic CSV fixture, end-to-end system tests, and Phase 1 security/ML-integrity audit
 
 ## Known Risks
 
@@ -42,4 +41,4 @@ Build an evidence-grounded autonomous ML experimentation and engineering platfor
 
 ## Next Task
 
-Complete and verify Phase 1 Steps 3 (`data/`) and 4 (`ml/`, `storage/`), then wire Step 5 (`app/runner.py` + `cli.py`) and end-to-end tests.
+Implement and verify Phase 1 Step 5 (`app/runner.py`, `cli.py`, synthetic fixture, E2E tests), run independent QA/security audit (`neuroforge_auditor`), and close Phase 1 gate.
