@@ -1,9 +1,9 @@
 # NeuroForge — Current Project Status
 
-**Status:** Phase 8 Complete & Verified — Starting Phase 9 (Artifact Registry & Deployment)  
-**Implementation:** Phases 1–8 complete and verified  
-**Current gate:** Phase 9 — Artifact Registry and Deployment  
-**Last verified commit:** `bc1cdb8` (Phase 8 commit immediately following)
+**Status:** Phase 9 Complete & Verified — Starting Phase 10 (API and User Interface)  
+**Implementation:** Phases 1–9 complete and verified  
+**Current gate:** Phase 10 — FastAPI Backend and React + TypeScript Dashboard  
+**Last verified commit:** `4fb1158` (Phase 9 commit immediately following)
 
 ## Current Vision
 
@@ -11,21 +11,19 @@ Build an evidence-grounded autonomous ML experimentation and engineering platfor
 
 ## Completed
 
-### Phases 0–7 (`2ede8b2`..`bc1cdb8`)
-- Core deterministic ML execution engine, Dataset Intelligence profiler, SQLite + optional MLflow tracking & reproducibility verification, constrained Optuna HPO, validation-only diagnostics & threshold tuning, latency/size/memory benchmarking & ONNX/zlib optimization, and generalized constraint-based selection + Pareto frontier.
+### Phases 0–8 (`2ede8b2`..`4fb1158`)
+- Core deterministic ML execution engine, Dataset Intelligence profiler, SQLite + optional MLflow tracking & reproducibility verification, constrained Optuna HPO, validation-only diagnostics & threshold tuning, latency/size/memory benchmarking & ONNX/zlib optimization, generalized constraint-based selection + Pareto frontier, and bounded LangGraph agentic planning.
 
-### Phase 8 — Agentic Experimentation (Verified)
-- `D-026`: Installed `langgraph==1.2.24` (`StateGraph`) in `.venv` and `pyproject.toml`.
-- Pure domain agent contracts (`domain/agent.py`, `AgentConfig` in `domain/config.py`) conforming to `AI_AGENT_PROTOCOL.md` §6 (`AgentExperimentProposal`, `ProposalValidationResult`, `DecisionTraceStep`, `AgentDecisionTrace`, `ObjectiveDraftProposal`).
-- Read-only validation/profile tool layer (`agent/tools.py`) structurally isolated from `test` data (`D-017`).
-- Deterministic proposal validator (`agent/validator.py`) enforcing real `evidence_references`, test-set isolation, parameter allowlist/bounds (`SAFE_SEARCH_BOUNDS`), budget limits, and non-redundancy.
-- Natural-language objective parser (`agent/interpreter.py`) + bounded `LangGraph` `StateGraph` loop (`agent/planner.py`) supporting zero-API `EvidenceHeuristicPlanner` and optional `OpenAICompatiblePlanner` (mocked via `httpx.MockTransport` in tests).
-- Integrated into `runner.py` (`decision_trace.json`) and CLI (`neuroforge interpret`, `neuroforge agent-run`).
-- **Verification Evidence:** `368 passed, 6 warnings in 66.82s` (`pytest`), `ruff check .` passed, `ruff format --check .` clean.
+### Phase 9 — Artifact Registry and Deployment (Verified)
+- Pure domain contracts (`domain/registry_models.py`): `RegistryStage` (`STAGING`, `PRODUCTION`, `ARCHIVED`), `FeatureFieldSpec`, `RegisteredModelVersion`, `RegistryCatalog`, `PredictionResult`, `DeploymentPackageManifest`.
+- Versioned atomic local registry (`storage/registry.py`): pre-registration and pre-promotion SHA-256 verification via `hmac.compare_digest`, path traversal prevention on `model_name`/`version`, zero-retraining promotion and rollback, and runtime variant selection (`auto`, `joblib`, `onnx_runtime`).
+- Verified inference & deployment packaging (`ml/inference.py`): `validate_inference_records` enforcing strict column, type, and nullability contracts; unified verified inference for both `joblib` and `onnx_runtime` (`BytesIO` / in-memory `InferenceSession`); self-contained bundle export (`deployment_manifest.json`, standalone `serve_predict.py`, `README.md`).
+- CLI commands (`cli.py`): `register`, `models`, `promote`, `rollback`, `predict`, `export-bundle`.
+- **Verification Evidence:** `380 passed, 6 warnings in 82.49s` (`pytest -v`), `ruff check .` passed, `ruff format --check .` clean (90 files). Verified `joblib` vs `onnx_runtime` parity (`<1e-4`), tamper rejection, and standalone `serve_predict.py` subprocess execution.
 
-## Next Task (Phase 9)
+## Next Task (Phase 10)
 
-Implement **Phase 9 — Artifact Registry and Deployment**:
-- Versioned local model registry (`storage/registry.py`) with `STAGING` / `PRODUCTION` / `ARCHIVED` stages, SHA-256 pre-registration & pre-promotion integrity checks, and atomic rollback.
-- Input schema contract validation + unified verified inference engine (`ml/inference.py`) supporting `joblib` and accepted `onnx_runtime` bundles.
-- Self-contained deployment package exporter + CLI commands (`register`, `models`, `promote`, `rollback`, `predict`).
+Implement **Phase 10 — API and User Interface**:
+- Document `D-027` (`FastAPI` + `Uvicorn`) and `D-028` (`React` + `TypeScript` + `Vite`), add FastAPI/Uvicorn to `pyproject.toml` and `.venv`.
+- Implement FastAPI application (`src/neuroforge/api/`) exposing real read/run/diagnostics/benchmark/pareto/agent-trace/registry/predict endpoints plus `neuroforge serve`.
+- Build React + TypeScript + Vite dashboard (`frontend/`) consuming live API endpoints without fabricated metrics.

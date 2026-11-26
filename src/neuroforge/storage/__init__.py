@@ -18,6 +18,7 @@ from neuroforge.storage.mlflow_tracker import (
     MLflowTrackingAdapter,
     normalize_windows_tracking_uri,
 )
+from neuroforge.storage.registry import ModelRegistry, validate_registry_identifier
 from neuroforge.storage.sqlite_store import (
     ExperimentIndexEntry,
     SuiteIndexEntry,
@@ -27,6 +28,7 @@ from neuroforge.storage.sqlite_store import (
 __all__ = [
     "ExperimentIndexEntry",
     "MLflowTrackingAdapter",
+    "ModelRegistry",
     "SuiteIndexEntry",
     "TrackingDatabase",
     "atomic_write_json",
@@ -40,4 +42,5 @@ __all__ = [
     "save_experiment_record",
     "save_model_artifact",
     "save_suite_summary",
+    "validate_registry_identifier",
 ]

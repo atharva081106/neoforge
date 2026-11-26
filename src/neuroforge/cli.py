@@ -1,7 +1,9 @@
 """Command-line interface for NeuroForge."""
 
+import json
 import re
 from pathlib import Path
+from typing import Literal
 
 import typer
 
@@ -25,10 +27,16 @@ from neuroforge.domain import (
     FindingCategory,
     MetricValue,
     NeuroForgeError,
+    RegistryStage,
     load_run_config_from_yaml,
 )
 from neuroforge.domain.experiment import DEFAULT_ARTIFACT_TRUST_NOTICE
-from neuroforge.storage import TrackingDatabase, atomic_write_json
+from neuroforge.ml import (
+    export_deployment_package,
+    predict_with_bundle_dir,
+    predict_with_registered_model,
+)
+from neuroforge.storage import ModelRegistry, TrackingDatabase, atomic_write_json
 
 app = typer.Typer(
     name="neuroforge",
@@ -738,3 +746,236 @@ def agent_run_cmd(
         raise typer.Exit(code=1) from exc
 
     _echo_suite_summary(output, primary_metric=agent_cfg.objective.metric)
+
+
+@app.command("register")
+def register_cmd(
+    experiment_dir: Path = typer.Argument(..., help="Path to an evaluated experiment directory."),
+    name: str = typer.Option(..., "--name", help="Registered model name."),
+    version: str | None = typer.Option(
+        None, "--version", help="Explicit version tag (default vN)."
+    ),
+    runtime: Literal["auto", "joblib", "onnx_runtime"] = typer.Option(
+        "auto",
+        "--runtime",
+        help="Runtime artifact selection policy: auto, joblib, or onnx_runtime.",
+    ),
+    promote: bool = typer.Option(
+        False,
+        "--promote/--no-promote",
+        help="Immediately promote the newly registered version to PRODUCTION.",
+    ),
+    registry_dir: Path = typer.Option(
+        Path("artifacts/registry"),
+        "--registry-dir",
+        help="Root directory of the local NeuroForge model registry.",
+    ),
+) -> None:
+    """Verify SHA-256 experiment artifacts and register a model version locally."""
+    try:
+        registry = ModelRegistry(registry_dir)
+        entry = registry.register_experiment(
+            experiment_dir,
+            model_name=name,
+            version=version,
+            runtime_preference=runtime,
+            promote=promote,
+        )
+    except (OSError, NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"Registered: {entry.model_name}:{entry.version} | stage={entry.stage.value} | "
+        f"runtime={entry.runtime_backend} | model_family={entry.model_family} | "
+        f"threshold={entry.threshold:.4f}"
+    )
+    typer.echo(f"Registry Dir: {registry_dir}")
+    typer.echo(f"Trust Notice: {entry.trust_notice}")
+
+
+@app.command("models")
+def models_cmd(
+    name: str | None = typer.Option(None, "--name", help="Optional model name filter."),
+    registry_dir: Path = typer.Option(
+        Path("artifacts/registry"),
+        "--registry-dir",
+        help="Root directory of the local NeuroForge model registry.",
+    ),
+) -> None:
+    """List registered NeuroForge model versions and lifecycle stages."""
+    try:
+        registry = ModelRegistry(registry_dir)
+        entries = registry.list_models(model_name=name)
+    except (OSError, NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if not entries:
+        typer.echo(f"No registered model versions found in {registry_dir}.")
+        return
+
+    typer.echo(f"Registered Models ({len(entries)} total) in {registry_dir}:")
+    for entry in entries:
+        typer.echo(
+            f"  - {entry.model_name}:{entry.version} | stage={entry.stage.value} | "
+            f"family={entry.model_family} | runtime={entry.runtime_backend} | "
+            f"exp={entry.experiment_id} | threshold={entry.threshold:.4f}"
+        )
+
+
+@app.command("promote")
+def promote_cmd(
+    name: str = typer.Argument(..., help="Registered model name."),
+    version: str = typer.Argument(..., help="Version tag to promote to PRODUCTION."),
+    registry_dir: Path = typer.Option(
+        Path("artifacts/registry"),
+        "--registry-dir",
+        help="Root directory of the local NeuroForge model registry.",
+    ),
+) -> None:
+    """Verify artifact SHA-256 digests and promote a version to PRODUCTION."""
+    try:
+        registry = ModelRegistry(registry_dir)
+        entry = registry.promote_version(name, version)
+    except (OSError, NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"Promoted: {entry.model_name}:{entry.version} -> {entry.stage.value} "
+        f"(promoted_at={entry.promoted_at_utc})"
+    )
+
+
+@app.command("rollback")
+def rollback_cmd(
+    name: str = typer.Argument(..., help="Registered model name."),
+    to_version: str | None = typer.Option(
+        None,
+        "--to-version",
+        help="Optional target version; defaults to most recently promoted ARCHIVED version.",
+    ),
+    registry_dir: Path = typer.Option(
+        Path("artifacts/registry"),
+        "--registry-dir",
+        help="Root directory of the local NeuroForge model registry.",
+    ),
+) -> None:
+    """Verify SHA-256 digests and roll PRODUCTION back to a prior registered version."""
+    try:
+        registry = ModelRegistry(registry_dir)
+        entry = registry.rollback_model(name, to_version=to_version)
+    except (OSError, NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"Rolled back: {entry.model_name}:{entry.version} -> {entry.stage.value} "
+        f"(promoted_at={entry.promoted_at_utc})"
+    )
+
+
+@app.command("predict")
+def predict_cmd(
+    input_json: Path = typer.Option(
+        ...,
+        "--input",
+        help="Path to JSON file containing a feature object or list of feature objects.",
+    ),
+    name: str | None = typer.Option(None, "--name", help="Registered model name."),
+    version: str | None = typer.Option(None, "--version", help="Explicit registered version."),
+    stage: RegistryStage | None = typer.Option(
+        None,
+        "--stage",
+        help="Lifecycle stage when --version is omitted (default: PRODUCTION).",
+    ),
+    bundle_dir: Path | None = typer.Option(
+        None,
+        "--bundle-dir",
+        help="Optional exported deployment bundle directory (alternative to --name).",
+    ),
+    registry_dir: Path = typer.Option(
+        Path("artifacts/registry"),
+        "--registry-dir",
+        help="Root directory of the local NeuroForge model registry.",
+    ),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        help="Optional JSON output path for PredictionResult.",
+    ),
+) -> None:
+    """Run strict schema-checked, SHA-256 verified batch inference from JSON records."""
+    try:
+        raw_payload = json.loads(input_json.read_text(encoding="utf-8"))
+        if isinstance(raw_payload, dict):
+            records = [raw_payload]
+        elif isinstance(raw_payload, list):
+            records = raw_payload
+        else:
+            raise ValueError("Input JSON must be an object or array of objects.")
+
+        if bundle_dir is not None:
+            result = predict_with_bundle_dir(bundle_dir, records)
+        elif name is not None:
+            registry = ModelRegistry(registry_dir)
+            result = predict_with_registered_model(
+                registry,
+                name,
+                records,
+                version=version,
+                stage=stage,
+            )
+        else:
+            raise ValueError("Specify either --name or --bundle-dir for predict.")
+
+        if output is not None:
+            atomic_write_json(output, result)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"Prediction: {result.model_name}:{result.model_version} "
+        f"({result.stage.value}, runtime={result.runtime_used}, count={len(result.probabilities)})"
+    )
+    typer.echo(json.dumps(result.model_dump(mode="json"), indent=2))
+
+
+@app.command("export-bundle")
+def export_bundle_cmd(
+    name: str = typer.Argument(..., help="Registered model name."),
+    output_dir: Path = typer.Argument(..., help="Destination deployment bundle directory."),
+    version: str | None = typer.Option(None, "--version", help="Explicit registered version."),
+    stage: RegistryStage | None = typer.Option(
+        None,
+        "--stage",
+        help="Lifecycle stage when --version is omitted (default: PRODUCTION).",
+    ),
+    registry_dir: Path = typer.Option(
+        Path("artifacts/registry"),
+        "--registry-dir",
+        help="Root directory of the local NeuroForge model registry.",
+    ),
+) -> None:
+    """Export a verified standalone deployment package with manifest and serve_predict.py."""
+    try:
+        registry = ModelRegistry(registry_dir)
+        dest_dir, manifest = export_deployment_package(
+            registry,
+            name,
+            output_dir,
+            version=version,
+            stage=stage,
+        )
+    except (OSError, NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(
+        f"Exported Bundle: {manifest.model_name}:{manifest.version} ({manifest.stage.value}, "
+        f"runtime={manifest.runtime_backend}) -> {dest_dir}"
+    )
+    typer.echo(f"Artifacts: {', '.join(manifest.artifact_files.keys())}")
+    typer.echo(f"Entrypoint: {dest_dir / 'serve_predict.py'}")

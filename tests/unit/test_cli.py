@@ -377,3 +377,110 @@ def test_cli_interpret_and_agent_run(tmp_path: Path) -> None:
     assert "Agent Planning (heuristic):" in agent_res.output
     suite_dir = next(out_dir.glob("suite_*"))
     assert (suite_dir / "decision_trace.json").is_file()
+
+
+def test_cli_registry_predict_rollback_and_export(tmp_path: Path) -> None:
+    import json
+
+    import pandas as pd
+
+    cfg_path = tmp_path / "reg.yaml"
+    out_dir = tmp_path / "runs"
+    reg_dir = tmp_path / "registry"
+    _write_sample_config(cfg_path, dataset_path=str(FIXTURE_CSV))
+
+    run_res = runner.invoke(
+        app,
+        ["run", "--config", str(cfg_path), "--output-dir", str(out_dir)],
+    )
+    assert run_res.exit_code == 0, run_res.output
+    suite_dir = next(out_dir.glob("suite_*"))
+    exp_dir = suite_dir / "experiments" / "exp_001_logistic_regression"
+
+    r1 = runner.invoke(
+        app,
+        [
+            "register",
+            str(exp_dir),
+            "--name",
+            "churn-cli",
+            "--registry-dir",
+            str(reg_dir),
+            "--promote",
+        ],
+    )
+    assert r1.exit_code == 0, r1.output
+    assert "churn-cli:v1 | stage=PRODUCTION" in r1.output
+
+    r2 = runner.invoke(
+        app,
+        [
+            "register",
+            str(exp_dir),
+            "--name",
+            "churn-cli",
+            "--registry-dir",
+            str(reg_dir),
+            "--promote",
+        ],
+    )
+    assert r2.exit_code == 0, r2.output
+    assert "churn-cli:v2 | stage=PRODUCTION" in r2.output
+
+    ls_res = runner.invoke(
+        app,
+        ["models", "--name", "churn-cli", "--registry-dir", str(reg_dir)],
+    )
+    assert ls_res.exit_code == 0, ls_res.output
+    assert "churn-cli:v1 | stage=ARCHIVED" in ls_res.output
+    assert "churn-cli:v2 | stage=PRODUCTION" in ls_res.output
+
+    rb_res = runner.invoke(
+        app,
+        ["rollback", "churn-cli", "--registry-dir", str(reg_dir)],
+    )
+    assert rb_res.exit_code == 0, rb_res.output
+    assert "churn-cli:v1 -> PRODUCTION" in rb_res.output
+
+    records = pd.read_csv(FIXTURE_CSV).drop(columns=["churn"]).head(2).to_dict(orient="records")
+    in_file = tmp_path / "records.json"
+    in_file.write_text(json.dumps(records), encoding="utf-8")
+    out_pred = tmp_path / "pred.json"
+
+    pred_res = runner.invoke(
+        app,
+        [
+            "predict",
+            "--name",
+            "churn-cli",
+            "--input",
+            str(in_file),
+            "--registry-dir",
+            str(reg_dir),
+            "--output",
+            str(out_pred),
+        ],
+    )
+    assert pred_res.exit_code == 0, pred_res.output
+    assert out_pred.is_file()
+
+    bundle_dir = tmp_path / "cli_bundle"
+    exp_res = runner.invoke(
+        app,
+        [
+            "export-bundle",
+            "churn-cli",
+            str(bundle_dir),
+            "--registry-dir",
+            str(reg_dir),
+        ],
+    )
+    assert exp_res.exit_code == 0, exp_res.output
+    assert (bundle_dir / "serve_predict.py").is_file()
+
+    bundle_pred = runner.invoke(
+        app,
+        ["predict", "--bundle-dir", str(bundle_dir), "--input", str(in_file)],
+    )
+    assert bundle_pred.exit_code == 0, bundle_pred.output
+    assert "churn-cli:v1" in bundle_pred.output

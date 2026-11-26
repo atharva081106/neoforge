@@ -83,6 +83,14 @@ from neuroforge.domain.experiment import (
     transition_experiment,
 )
 from neuroforge.domain.metrics import compute_binary_metrics
+from neuroforge.domain.registry_models import (
+    DeploymentPackageManifest,
+    FeatureFieldSpec,
+    PredictionResult,
+    RegisteredModelVersion,
+    RegistryCatalog,
+    RegistryStage,
+)
 from neuroforge.domain.selection import (
     SELECTION_POLICY,
     compute_pareto_frontier,
@@ -112,6 +120,7 @@ __all__ = [
     "DatasetProfileReport",
     "DatasetValidationError",
     "DecisionTraceStep",
+    "DeploymentPackageManifest",
     "ErrorRecord",
     "EvaluationDiagnosticsReport",
     "EvaluationReport",
@@ -119,6 +128,7 @@ __all__ = [
     "ExperimentRecord",
     "ExperimentStatus",
     "FeatureErrorPattern",
+    "FeatureFieldSpec",
     "FeatureImportanceEntry",
     "FindingCategory",
     "FindingSeverity",
@@ -135,8 +145,12 @@ __all__ = [
     "ParetoEntry",
     "ParetoObjectiveSpec",
     "PersistenceError",
+    "PredictionResult",
     "ProposalValidationResult",
     "QualityFinding",
+    "RegisteredModelVersion",
+    "RegistryCatalog",
+    "RegistryStage",
     "RunConfig",
     "RuntimeBenchmarkResult",
     "SAFE_SEARCH_BOUNDS",

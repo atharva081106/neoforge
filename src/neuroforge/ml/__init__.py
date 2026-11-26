@@ -10,6 +10,12 @@ from neuroforge.ml.hpo import (
     resolve_search_space,
     run_optuna_search,
 )
+from neuroforge.ml.inference import (
+    export_deployment_package,
+    predict_with_bundle_dir,
+    predict_with_registered_model,
+    validate_inference_records,
+)
 from neuroforge.ml.optimizer import optimize_and_benchmark_experiment
 from neuroforge.ml.preprocessing import PreprocessorSpec, build_preprocessor
 from neuroforge.ml.registry import build_estimator, validate_model_params
@@ -31,11 +37,15 @@ __all__ = [
     "build_preprocessor",
     "build_validation_diagnostics",
     "compute_optuna_constraint_violations",
+    "export_deployment_package",
     "optimize_and_benchmark_experiment",
     "predict_positive_probabilities",
+    "predict_with_bundle_dir",
+    "predict_with_registered_model",
     "resolve_search_space",
     "run_optuna_search",
     "train_baseline_model",
     "tune_validation_threshold",
+    "validate_inference_records",
     "validate_model_params",
 ]
