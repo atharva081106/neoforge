@@ -9,6 +9,7 @@ from typing import Any, Final, Literal
 
 import numpy as np
 import pandas as pd
+from joblib import parallel_config
 from sklearn.inspection import permutation_importance
 from sklearn.metrics import log_loss as sklearn_log_loss
 from sklearn.metrics import precision_recall_curve as sklearn_precision_recall_curve
@@ -249,7 +250,8 @@ def _compute_feature_importances(
     """Compute validation permutation importance across all original X_val columns."""
     scoring = "roc_auc" if has_both_classes else "accuracy"
     try:
-        with threadpool_limits(limits=n_jobs):
+        # Force threading backend so FastAPI/background threads on Windows never spawn loky pools.
+        with threadpool_limits(limits=n_jobs), parallel_config(backend="threading"):
             result = permutation_importance(
                 pipeline,
                 X_val,

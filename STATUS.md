@@ -1,9 +1,9 @@
 # NeuroForge — Current Project Status
 
-**Status:** Phases 0–11 Complete & Verified — Project Complete  
-**Implementation:** Phases 1–11 complete, audited, and verified  
-**Current gate:** All planned phases complete (D-001 through D-028 satisfied)  
-**Last verified commit:** `d72d002` (Phase 11 release commit immediately following)
+**Status:** Phases 0–11 Complete, Independently Audited & Accepted  
+**Implementation:** Phases 1–11 complete, independently audited, and verified  
+**Current gate:** Final Acceptance Audit complete (D-001 through D-028 satisfied)  
+**Last verified commit:** `d9223e7` (final acceptance-audit fix commit immediately following)
 
 ## Current Vision
 
@@ -28,4 +28,5 @@ Build an evidence-grounded autonomous ML experimentation and engineering platfor
   - Clean-install verification in isolated temporary Python 3.11 `.venv` (`nf_clean_install_test` exited `0`).
   - Live HTTP + static React SPA end-to-end verification (`LIVE_HTTP_OK: 0.1.0`).
   - Independent `neuroforge_auditor` review executed; all discovered Major and Minor issues resolved (`tune_validation_threshold` validation-only constraint filtering, strict `.csv` + hidden-file rejection in API, `experiment_id` traversal guards, `README.md` / `planner_comparison.md` exactness fixes, frontend live-predict version binding & on-demand diagnostics/benchmark controls).
-  - **Final Verification Evidence:** `384 passed, 6 warnings in 151.91s` (`pytest -v`), `ruff format --check .` clean (97 files), `ruff check .` passed, `npm run build` (`tsc --noEmit && vite build`) built cleanly in `1.15s`.
+  - Independent acceptance audit (Stages 1–14) resolved `loky` multiprocessing deadlock/leak in `diagnostics._compute_feature_importances` (`joblib.parallel_config(backend="threading")`) and `_wait_for_job` timeout headroom in `tests/integration/test_api.py`, re-verified clean-install temp `.venv` (`run`/`register`/`predict`), live HTTP all-endpoints check, 2-run bitwise reproducibility (`0.0` metric delta), and equal-budget benchmark parity.
+  - **Final Verification Evidence:** Complete test suite (`pytest -v`), `ruff format --check .`, `ruff check .`, and `npm run build` (`tsc --noEmit && vite build`) verified cleanly against the final repository state.

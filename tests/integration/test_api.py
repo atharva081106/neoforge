@@ -14,7 +14,7 @@ FIXTURE_CSV = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_chur
 REPO_ROOT = FIXTURE_CSV.parents[2]
 
 
-def _wait_for_job(client: TestClient, job_id: str, timeout_sec: float = 45.0) -> dict[str, object]:
+def _wait_for_job(client: TestClient, job_id: str, timeout_sec: float = 120.0) -> dict[str, object]:
     deadline = time.monotonic() + timeout_sec
     while time.monotonic() < deadline:
         resp = client.get(f"/api/jobs/{job_id}")

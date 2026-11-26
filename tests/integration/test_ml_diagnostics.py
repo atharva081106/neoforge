@@ -3,6 +3,7 @@
 import inspect
 import json
 import math
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -398,3 +399,43 @@ def test_threshold_tuning_ignores_operational_benchmark_constraints() -> None:
     assert selected_t <= 0.45
     assert best_rep.metrics["recall"].value is not None
     assert best_rep.metrics["recall"].value >= 0.8
+
+
+def test_diagnostics_permutation_importance_uses_threading_backend(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Diagnostics with n_jobs > 1 must use joblib threading instead of spawning loky pools."""
+    from joblib.parallel import get_active_backend
+
+    from neuroforge.ml import diagnostics as diag_mod
+
+    X, y = _make_diagnostics_dataset(n_rows=120, seed=42)
+    X_train, X_val = X.iloc[:80].reset_index(drop=True), X.iloc[80:].reset_index(drop=True)
+    y_train, y_val = y.iloc[:80].reset_index(drop=True), y.iloc[80:].reset_index(drop=True)
+    trained = train_baseline_model("logistic_regression", X_train, y_train, seed=42, n_jobs=1)
+    objective = ObjectiveConfig(metric="recall", direction="maximize", threshold=0.5)
+
+    observed_backends: list[str] = []
+    real_perm = diag_mod.permutation_importance
+
+    def _spy_permutation_importance(*args: Any, **kwargs: Any) -> Any:
+        backend, _ = get_active_backend()
+        observed_backends.append(type(backend).__name__)
+        return real_perm(*args, **kwargs)
+
+    monkeypatch.setattr(diag_mod, "permutation_importance", _spy_permutation_importance)
+
+    report = build_validation_diagnostics(
+        trained.pipeline,
+        X_val,
+        y_val,
+        experiment_id="exp_threading_check",
+        model_family="logistic_regression",
+        objective=objective,
+        positive_class="yes",
+        threshold_used=0.5,
+        seed=42,
+        n_jobs=2,
+    )
+    assert observed_backends == ["ThreadingBackend"]
+    assert report.feature_importances
