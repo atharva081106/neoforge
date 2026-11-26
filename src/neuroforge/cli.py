@@ -979,3 +979,42 @@ def export_bundle_cmd(
     )
     typer.echo(f"Artifacts: {', '.join(manifest.artifact_files.keys())}")
     typer.echo(f"Entrypoint: {dest_dir / 'serve_predict.py'}")
+
+
+@app.command("serve")
+def serve_cmd(
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind host (default localhost)."),
+    port: int = typer.Option(8000, "--port", min=1, max=65535, help="Bind port."),
+    workspace_dir: Path = typer.Option(
+        Path("."),
+        "--workspace-dir",
+        help="Approved local workspace root for dataset discovery and dashboard files.",
+    ),
+    output_dir: Path = typer.Option(
+        Path("runs"),
+        "--output-dir",
+        help="Directory holding NeuroForge suite runs and neuroforge.db.",
+    ),
+    registry_dir: Path = typer.Option(
+        Path("artifacts/registry"),
+        "--registry-dir",
+        help="Directory holding the local versioned model registry.",
+    ),
+    frontend_dist: Path = typer.Option(
+        Path("frontend/dist"),
+        "--frontend-dist",
+        help="Optional built React frontend dist directory.",
+    ),
+) -> None:
+    """Start the local NeuroForge FastAPI server and dashboard."""
+    import uvicorn
+
+    from neuroforge.api import create_app
+
+    api_app = create_app(
+        workspace_dir=workspace_dir,
+        output_dir=output_dir,
+        registry_dir=registry_dir,
+        frontend_dist_dir=frontend_dist,
+    )
+    uvicorn.run(api_app, host=host, port=port)

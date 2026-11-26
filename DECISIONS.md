@@ -222,6 +222,26 @@ This file tracks significant architectural and engineering decisions. Proposed d
 
 **Revisit trigger:** Multi-turn human-in-the-loop checkpoints in UI workflows (Phase 10).
 
+## D-027 — FastAPI + Uvicorn local service layer over existing application/storage APIs
+
+**Status:** Accepted (Phase 10)
+
+**Decision:** Adopt `fastapi>=0.115,<1.0` (`MIT`) and `uvicorn>=0.32,<1.0` (`BSD-3-Clause`) for NeuroForge's local HTTP/OpenAPI service layer (`src/neuroforge/api/`) served via `neuroforge serve`, backed by a bounded single-worker in-process job runner (`max_workers=1`) so experiment suites never violate Phase 1/hardware serial execution limits (`D-009`, `D-014`).
+
+**Rationale:** `FastAPI` natively reuses NeuroForge's existing strict `Pydantic v2` domain models without duplicating serialization layers, exposes interactive OpenAPI docs, and integrates cleanly with Starlette `TestClient` (`httpx`) for zero-server-startup integration tests. Keeping execution single-worker inside the process preserves our modular monolith discipline (`AGENTS.md` §10) without Celery or Redis.
+
+**Revisit trigger:** Multi-tenant concurrent job scheduling beyond a local single-workstation environment.
+
+## D-028 — React + TypeScript + Vite dashboard wired strictly to live API endpoints
+
+**Status:** Accepted (Phase 10)
+
+**Decision:** Implement the NeuroForge web UI (`frontend/`) using React, TypeScript, and Vite with zero fabricated fallback datasets in live mode, custom deterministic SVG/HTML visualizations (Pareto scatter, calibration bins, ROC/PR curves, latency comparison bars, agent decision timeline), and explicit build-time/runtime static serving support from FastAPI when `frontend/dist` is built.
+
+**Rationale:** Using minimal React + TypeScript + Vite (`node v22.16.0` / `npm 10.9.2`) keeps frontend supply-chain footprint small, avoids heavy charting framework bloat, preserves strict type parity with FastAPI response contracts, and clearly labels empty/error states when no experiment suites exist yet (`AGENTS.md` §6).
+
+**Revisit trigger:** Complex multi-user authentication or dedicated SSR requirements.
+
 ## Decision Template
 
 ### ID / Title
