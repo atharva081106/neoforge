@@ -72,6 +72,7 @@ def test_cli_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "neuroforge" in result.stdout.lower()
+    assert "diagnose" in result.stdout
     assert "history" in result.stdout
     assert "profile" in result.stdout
     assert "reproduce" in result.stdout
@@ -296,3 +297,21 @@ def test_cli_history_show_and_reproduce_workflow(tmp_path: Path) -> None:
     )
     assert missing_show.exit_code == 1
     assert "not found" in missing_show.output.lower()
+
+    diag_json = tmp_path / "diag.json"
+    diag_res = runner.invoke(
+        app,
+        [
+            "diagnose",
+            str(suite_dir),
+            "exp_001_logistic_regression",
+            "--output",
+            str(diag_json),
+        ],
+    )
+    assert diag_res.exit_code == 0, diag_res.output
+    assert "Calibration:" in diag_res.output
+    assert "Observations:" in diag_res.output
+    assert "Hypotheses:" in diag_res.output
+    assert "Limitations:" in diag_res.output
+    assert diag_json.is_file()

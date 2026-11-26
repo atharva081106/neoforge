@@ -192,6 +192,16 @@ This file tracks significant architectural and engineering decisions. Proposed d
 
 **Revisit trigger:** If future distributed HPO requires a shared Optuna RDB backend beyond local serial execution.
 
+## D-024 — Align Phases 6–8 order: Optimization -> Selection/Pareto -> Agentic
+
+**Status:** Accepted (Phase 5 Closure)
+
+**Decision:** Execute Phase 6 (Model Optimization and Benchmarking), Phase 7 (Constraint-Based Model Selection and Pareto Analysis), and Phase 8 (Agentic Experimentation) in that order, aligning `ROADMAP.md` with the prompt's execution sequence.
+
+**Rationale:** Implementing benchmarking (latency, model size, memory) and generalized multi-objective constraint/Pareto selection *before* the Phase 8 agentic planner allows the agent to reason over predictive *and* operational engineering trade-offs (e.g., `p95_inference_latency_ms`, `serialized_model_size_mb`, ONNX export) rather than building an agent blind to Phases 6–7 capabilities.
+
+**Revisit trigger:** None (all three phases remain required before Phase 9).
+
 ## Decision Template
 
 ### ID / Title

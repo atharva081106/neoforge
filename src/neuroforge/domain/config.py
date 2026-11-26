@@ -262,6 +262,7 @@ class ObjectiveConfig(BaseModel):
     metric: StrictStr
     direction: ObjectiveDirection = "maximize"
     threshold: NonBoolFloat = 0.5
+    tune_threshold: StrictBool = False
     constraints: list[ConstraintSpec] = Field(default_factory=list)
 
     @field_validator("metric")

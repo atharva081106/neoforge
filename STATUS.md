@@ -1,9 +1,9 @@
 # NeuroForge — Current Project Status
 
-**Status:** Phase 4 Complete & Verified — Starting Phase 5 (Evaluation and Failure Analysis)  
-**Implementation:** Phases 1, 2, 3, and 4 complete and verified  
-**Current gate:** Phase 5 — Evaluation and Failure Analysis  
-**Last verified commit:** `e37111f` (Phase 4 commit immediately following)
+**Status:** Phase 5 Complete & Verified — Starting Phase 6 (Model Optimization and Benchmarking)  
+**Implementation:** Phases 1–5 complete and verified  
+**Current gate:** Phase 6 — Model Optimization and Benchmarking  
+**Last verified commit:** `faa66b0` (Phase 5 commit immediately following)
 
 ## Current Vision
 
@@ -23,15 +23,18 @@ Build an evidence-grounded autonomous ML experimentation and engineering platfor
 ### Phase 3 (`e37111f`)
 - `D-022`: Authoritative local SQLite index (`neuroforge.db`), optional `mlflow-skinny` mirror adapter, `execution.log`, `preprocessing_summary`, `neuroforge history`/`show`/`reproduce` CLI, 238 tests.
 
-### Phase 4 — Hyperparameter Optimization (Verified)
-- `D-023`: Added `optuna==4.9.0` (`TPESampler(seed=..., constraints_func=...)`) in `.venv` and `pyproject.toml`.
-- Added `SearchParamSpec`, `HpoConfig`, and `SAFE_SEARCH_BOUNDS` in `domain/config.py`; parameter allowlist/bounds validator `validate_model_params` in `ml/registry.py`.
-- Implemented validation-only constrained Optuna search (`src/neuroforge/ml/hpo.py`), integrated into `runner.py` (`hpo_summary.json`, `max_total_experiments`, trial-level `ExperimentRecord` + SQLite + artifact persistence, failed trial retention) and `reproduce.py`.
-- **Verification Evidence:** `252 passed, 6 warnings in 36.78s` (`pytest`), `ruff check .` passed, `ruff format --check .` clean.
+### Phase 4 (`faa66b0`)
+- `D-023`: Bounded constraint-aware Optuna TPE HPO (`ml/hpo.py`), `hpo_summary.json`, trial-level persistence & reproduction, 252 tests.
 
-## Next Task (Phase 5)
+### Phase 5 — Evaluation and Failure Analysis (Verified)
+- `D-024`: Aligned Phases 6–8 sequence (`Optimization -> Selection/Pareto -> Agentic`).
+- Pure domain diagnostic schemas (`domain/diagnostics.py`), validation-only threshold sweep/tuning (`ObjectiveConfig.tune_threshold`), calibration (`brier_score`, `ece`, `log_loss`, 10 reliability bins), ROC/PR curves, validation permutation feature importances, subgroup slice metrics, aggregate FP/FN error patterns, strictly separated `observations` vs `hypotheses` vs `DIAGNOSTIC_LIMITATIONS`.
+- Integrated single-verify winner evaluation + `diagnostics.json` generation into `runner.py`, `reproduce.py`, and `neuroforge diagnose` CLI.
+- **Verification Evidence:** `299 passed, 6 warnings in 45.01s` (`pytest`), `ruff check .` passed, `ruff format --check .` clean.
 
-Implement **Phase 5 — Evaluation and Failure Analysis**:
-- Pure domain diagnostic schemas (`domain/diagnostics.py`) strictly separating measured `observations` from `hypotheses` and `limitations`.
-- Threshold sweep & optional validation-only threshold tuning, Brier score + Expected Calibration Error (ECE) + calibration reliability bins, ROC/PR curves, FP/FN feature-level error patterns, subgroup slice metrics, and validation permutation feature importance (`ml/diagnostics.py`).
-- Persist `diagnostics.json` on validation split and expose `neuroforge diagnose <suite_dir> <experiment_id>`.
+## Next Task (Phase 6)
+
+Implement **Phase 6 — Model Optimization and Benchmarking**:
+- Evaluate and install `skl2onnx` + `onnxruntime` (and `psutil` for peak RSS measurement) inside `.venv`.
+- Implement repeatable benchmarking protocol (`cold_start_ms`, `warm p50/p95/p99`, throughput, serialized artifact size MB, peak RSS memory MB, thread count, hardware context).
+- Implement ONNX export (+ dynamic quantization where supported) for trained scikit-learn `Pipeline`s, verify numerical prediction parity vs original `joblib` pipeline, measure actual speed/size/quality trade-offs, and enforce optimization acceptance policy.

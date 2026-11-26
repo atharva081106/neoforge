@@ -124,7 +124,38 @@ Exit:
 - thresholds chosen on validation;
 - reports clearly separate observations from hypotheses.
 
-## Phase 6 — Agentic Experimentation
+## Phase 6 — Optimization and Benchmarking
+
+Scope:
+- model size;
+- latency benchmarking protocol;
+- memory;
+- supported model optimizations (ONNX export, dynamic quantization when applicable);
+- artifact comparison;
+- optimization acceptance policy.
+
+Exit:
+- benchmark protocol documented;
+- repeatable measurement runs (cold vs warm, p50/p95/p99, batch size, threads, hardware);
+- optimized model compared to original;
+- no optimization accepted without verified quality/resource trade-offs.
+
+## Phase 7 — Constraint-Based Selection and Pareto
+
+Scope:
+- operational + predictive constraints (`p95_inference_latency_ms`, `serialized_model_size_mb`, memory, predictive metrics);
+- feasible candidate filtering;
+- deterministic ranking;
+- tie-breakers;
+- no-feasible-result behavior;
+- Pareto frontier for multi-objective use.
+
+Exit:
+- selector matches independently tested policy;
+- constraints are machine-evaluated;
+- selection report includes evidence and limitations.
+
+## Phase 8 — Agentic Experimentation
 
 Scope:
 - objective interpretation;
@@ -133,7 +164,7 @@ Scope:
 - structured proposals;
 - proposal validator;
 - experiment planning;
-- bounded LangGraph workflow if justified;
+- bounded LangGraph workflow;
 - stopping policy;
 - decision trace.
 
@@ -145,36 +176,6 @@ Exit:
 - budget is enforced;
 - tests use deterministic/mocked agent responses;
 - agent loop has a maximum iteration limit.
-
-## Phase 7 — Optimization and Benchmarking
-
-Scope:
-- model size;
-- latency benchmarking protocol;
-- memory;
-- supported model optimizations;
-- artifact comparison;
-- optimization acceptance policy.
-
-Exit:
-- benchmark protocol documented;
-- repeatable measurement runs;
-- optimized model compared to original;
-- no optimization accepted without verified quality/resource trade-offs.
-
-## Phase 8 — Constraint-Based Selection and Pareto
-
-Scope:
-- feasible candidate filtering;
-- deterministic ranking;
-- tie-breakers;
-- no-feasible-result behavior;
-- Pareto frontier for multi-objective use.
-
-Exit:
-- selector matches independently tested policy;
-- constraints are machine-evaluated;
-- selection report includes evidence and limitations.
 
 ## Phase 9 — Artifact Registry and Packaging
 

@@ -328,13 +328,14 @@ def reproduce_experiment(
         details.append(_describe_split_mismatch(record.split_metadata, split.metadata))
 
     # D-017: score validation split only; test split remains untouched during reproduction.
+    eval_threshold = record.validation_report.threshold
     y_val_prob = predict_positive_probabilities(verified_pipeline, split.X_val)
     artifact_val_report = compute_binary_metrics(
         split.y_val.tolist(),
         y_val_prob,
         split="validation",
         positive_class=str(run_config.dataset.positive_class),
-        threshold=run_config.objective.threshold,
+        threshold=eval_threshold,
     )
     validation_metrics_matched, max_metric_diff, val_details = _compare_evaluation_reports(
         record.validation_report,
@@ -369,7 +370,7 @@ def reproduce_experiment(
             y_retrained_prob,
             split="validation",
             positive_class=str(run_config.dataset.positive_class),
-            threshold=run_config.objective.threshold,
+            threshold=eval_threshold,
         )
         retrained_metrics_matched, retrained_max_metric_diff, retrain_details = (
             _compare_evaluation_reports(

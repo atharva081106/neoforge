@@ -6,7 +6,12 @@ from pathlib import Path
 import typer
 
 from neuroforge import __version__
-from neuroforge.app import SuiteExecutionOutput, reproduce_experiment, run_experiment_suite
+from neuroforge.app import (
+    SuiteExecutionOutput,
+    diagnose_experiment,
+    reproduce_experiment,
+    run_experiment_suite,
+)
 from neuroforge.data import load_and_validate_dataset, profile_dataset
 from neuroforge.domain import (
     DatasetConfig,
@@ -93,6 +98,19 @@ def _echo_suite_summary(output: SuiteExecutionOutput, primary_metric: str) -> No
             )
 
     _echo_test_evaluation(summary.final_test_report)
+    if output.selected_diagnostics is not None:
+        diag = output.selected_diagnostics
+        brier_s = f"{diag.brier_score:.4f}" if diag.brier_score is not None else "null"
+        ece_s = f"{diag.ece:.4f}" if diag.ece is not None else "null"
+        rec_t = (
+            f"{diag.recommended_validation_threshold:.2f}"
+            if diag.recommended_validation_threshold is not None
+            else "none"
+        )
+        typer.echo(
+            f"Validation Diagnostics: brier={brier_s}, ece={ece_s}, "
+            f"threshold_used={diag.threshold_used:.2f}, recommended_threshold={rec_t}"
+        )
     _echo_artifact_trust_notice(output.experiments, selection.selected_experiment_id)
 
 
@@ -487,3 +505,60 @@ def reproduce_cmd(
 
     if not result.reproducible:
         raise typer.Exit(code=1)
+
+
+@app.command("diagnose")
+def diagnose_cmd(
+    suite_dir: Path = typer.Argument(..., help="Path to the persisted suite directory."),
+    experiment_id: str = typer.Argument(..., help="Experiment ID inside the suite."),
+    output: Path | None = typer.Option(
+        None,
+        "--output",
+        help="Optional explicit output path for diagnostics JSON.",
+    ),
+    data: Path | None = typer.Option(
+        None,
+        "--data",
+        help="Optional override path to the dataset CSV.",
+    ),
+) -> None:
+    """Run Phase 5 validation-only evaluation, calibration, and failure diagnostics."""
+    try:
+        report = diagnose_experiment(suite_dir, experiment_id, data_override=data)
+        if output is not None:
+            atomic_write_json(output.resolve(), report)
+    except (NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    brier_s = f"{report.brier_score:.4f}" if report.brier_score is not None else "null"
+    ece_s = f"{report.ece:.4f}" if report.ece is not None else "null"
+    loss_s = f"{report.log_loss:.4f}" if report.log_loss is not None else "null"
+    rec_t = (
+        f"{report.recommended_validation_threshold:.2f}"
+        if report.recommended_validation_threshold is not None
+        else "none"
+    )
+    typer.echo(
+        f"Diagnostics ({report.experiment_id}, model={report.model_family}, split={report.split}):"
+    )
+    typer.echo(
+        f"  Calibration: brier={brier_s}, ece={ece_s}, log_loss={loss_s}, "
+        f"threshold_used={report.threshold_used:.2f}, recommended_threshold={rec_t}"
+    )
+    if report.feature_importances:
+        top_feats = ", ".join(
+            f"{item.feature}={item.importance_mean:+.4f}" for item in report.feature_importances[:5]
+        )
+        typer.echo(f"  Top Feature Importances (permutation): {top_feats}")
+    typer.echo("Observations:")
+    for obs in report.observations:
+        typer.echo(f"  - {obs}")
+    typer.echo("Hypotheses:")
+    for hyp in report.hypotheses:
+        typer.echo(f"  - {hyp}")
+    typer.echo("Limitations:")
+    for lim in report.limitations:
+        typer.echo(f"  - {lim}")
+    if output is not None:
+        typer.echo(f"Diagnostics JSON: {output.resolve()}")

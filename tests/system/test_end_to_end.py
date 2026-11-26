@@ -11,7 +11,7 @@ import pytest
 import yaml
 from typer.testing import CliRunner
 
-from neuroforge.app import run_experiment_suite
+from neuroforge.app import diagnose_experiment, reproduce_experiment, run_experiment_suite
 from neuroforge.app import runner as app_runner
 from neuroforge.cli import app
 from neuroforge.domain import (
@@ -19,6 +19,7 @@ from neuroforge.domain import (
     ConstraintSpec,
     DatasetConfig,
     DatasetProfileReport,
+    EvaluationDiagnosticsReport,
     ExecutionConfig,
     ExperimentStatus,
     ObjectiveConfig,
@@ -416,3 +417,65 @@ def test_end_to_end_sqlite_tracking_logs_and_mlflow_failure_handling(tmp_path: P
     )
     with pytest.raises(PersistenceError, match="MLflow tracking failed"):
         run_experiment_suite(strict_cfg, mlflow_adapter=_FailingAdapter())  # type: ignore[arg-type]
+
+
+def test_end_to_end_diagnostics_and_validation_threshold_tuning(tmp_path: Path) -> None:
+    out_dir = tmp_path / "diag_runs"
+    config = RunConfig(
+        dataset=DatasetConfig(path=str(FIXTURE_CSV), target="churn", positive_class="yes"),
+        split=SplitConfig(
+            strategy="stratified_random",
+            train_ratio=0.70,
+            val_ratio=0.15,
+            test_ratio=0.15,
+            seed=42,
+            acknowledge_iid=True,
+        ),
+        objective=ObjectiveConfig(
+            metric="recall",
+            direction="maximize",
+            threshold=0.5,
+            tune_threshold=True,
+            constraints=[
+                ConstraintSpec(
+                    metric="precision",
+                    operator=">=",
+                    threshold=0.75,
+                    evaluation_split="validation",
+                )
+            ],
+        ),
+        execution=ExecutionConfig(
+            models=["logistic_regression", "random_forest"],
+            seed=42,
+            concurrency=1,
+            n_jobs=1,
+            output_dir=str(out_dir),
+        ),
+    )
+
+    output = run_experiment_suite(config)
+    winner_id = output.summary.selection.selected_experiment_id
+    assert winner_id is not None
+    winner = next(exp for exp in output.experiments if exp.experiment_id == winner_id)
+    assert winner.validation_report is not None
+    assert output.summary.final_test_report is not None
+    # Final test evaluation must reuse the validation-tuned threshold (D-017).
+    assert output.summary.final_test_report.threshold == winner.validation_report.threshold
+
+    assert output.selected_diagnostics is not None
+    diag_path = output.suite_dir / "experiments" / winner_id / "diagnostics.json"
+    assert diag_path.is_file()
+    loaded_diag = EvaluationDiagnosticsReport.model_validate(
+        json.loads(diag_path.read_text(encoding="utf-8"))
+    )
+    assert loaded_diag == output.selected_diagnostics
+
+    manual_diag = diagnose_experiment(output.suite_dir, "exp_001_logistic_regression")
+    assert manual_diag.split == "validation"
+    assert len(manual_diag.observations) >= 1
+    assert len(manual_diag.hypotheses) >= 1
+
+    repro = reproduce_experiment(output.suite_dir, winner_id, retrain=True)
+    assert repro.reproducible is True
+    assert repro.retrained_metrics_matched is True

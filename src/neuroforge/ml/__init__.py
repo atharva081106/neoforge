@@ -1,5 +1,6 @@
-"""Model preprocessing, estimator registry, training execution, and Optuna HPO."""
+"""Model preprocessing, estimator registry, training execution, Optuna HPO, and diagnostics."""
 
+from neuroforge.ml.diagnostics import build_validation_diagnostics, tune_validation_threshold
 from neuroforge.ml.hpo import (
     DEFAULT_SEARCH_SPACES,
     HpoSearchResult,
@@ -24,10 +25,12 @@ __all__ = [
     "TrainedModelResult",
     "build_estimator",
     "build_preprocessor",
+    "build_validation_diagnostics",
     "compute_optuna_constraint_violations",
     "predict_positive_probabilities",
     "resolve_search_space",
     "run_optuna_search",
     "train_baseline_model",
+    "tune_validation_threshold",
     "validate_model_params",
 ]

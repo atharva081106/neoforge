@@ -27,6 +27,7 @@ from neuroforge.domain import (
     ConfigValidationError,
     DatasetProfileReport,
     ErrorRecord,
+    EvaluationDiagnosticsReport,
     EvaluationReport,
     ExperimentRecord,
     ExperimentStatus,
@@ -37,14 +38,17 @@ from neuroforge.domain import (
     SuiteSummary,
     compute_binary_metrics,
     evaluate_constraints,
+    load_run_config_from_yaml,
     select_candidate,
     transition_experiment,
 )
 from neuroforge.ml import (
+    build_validation_diagnostics,
     predict_positive_probabilities,
     resolve_search_space,
     run_optuna_search,
     train_baseline_model,
+    tune_validation_threshold,
 )
 from neuroforge.storage import (
     MLflowTrackingAdapter,
@@ -52,6 +56,8 @@ from neuroforge.storage import (
     atomic_write_json,
     atomic_write_text,
     collect_package_versions,
+    load_artifact_manifest,
+    load_experiment_record,
     load_verified_model_artifact,
     save_experiment_record,
     save_model_artifact,
@@ -69,6 +75,7 @@ class SuiteExecutionOutput:
     warnings: list[str]
     dataset_profile: DatasetProfileReport
     hpo_summaries: list[dict[str, Any]] = field(default_factory=list)
+    selected_diagnostics: EvaluationDiagnosticsReport | None = None
 
 
 def _get_git_commit_hash() -> str | None:
@@ -327,13 +334,28 @@ def _execute_single_candidate(
 
         # D-017: candidate evaluation uses validation split only; test split remains isolated.
         y_val_prob = predict_positive_probabilities(trained.pipeline, X_val)
-        val_report = compute_binary_metrics(
-            y_val.tolist(),
-            y_val_prob,
-            split="validation",
-            positive_class=str(effective_config.dataset.positive_class),
-            threshold=effective_config.objective.threshold,
-        )
+        if effective_config.objective.tune_threshold:
+            selected_threshold, recommended_threshold, val_report, _ = tune_validation_threshold(
+                y_val.tolist(),
+                y_val_prob,
+                objective=effective_config.objective,
+                positive_class=str(effective_config.dataset.positive_class),
+            )
+            record.config_snapshot["tuned_threshold"] = selected_threshold
+            _append_log(
+                record,
+                f"Validation threshold tuning enabled: used={selected_threshold} "
+                f"(recommended={recommended_threshold}, "
+                f"default={effective_config.objective.threshold}).",
+            )
+        else:
+            val_report = compute_binary_metrics(
+                y_val.tolist(),
+                y_val_prob,
+                split="validation",
+                positive_class=str(effective_config.dataset.positive_class),
+                threshold=effective_config.objective.threshold,
+            )
         constraint_evals = evaluate_constraints(val_report, effective_config.objective.constraints)
 
         record.validation_report = val_report
@@ -431,16 +453,16 @@ def _finalize_candidate_selection(
     return final_records
 
 
-def _evaluate_selected_on_test(
+def _evaluate_selected_and_diagnose(
     selected_experiment_id: str | None,
     records: list[ExperimentRecord],
     suite_dir: Path,
     split: DatasetSplit,
     effective_config: RunConfig,
-) -> EvaluationReport | None:
-    """Load the single selected artifact after SHA-256 verification and score X_test once."""
+) -> tuple[EvaluationReport | None, EvaluationDiagnosticsReport | None]:
+    """Verify and load the single selected artifact once, score test once, and diagnose on val."""
     if selected_experiment_id is None:
-        return None
+        return None, None
 
     selected_record = next(
         (rec for rec in records if rec.experiment_id == selected_experiment_id),
@@ -457,14 +479,40 @@ def _evaluate_selected_on_test(
 
     exp_dir = suite_dir / "experiments" / selected_record.experiment_id
     verified_pipeline = load_verified_model_artifact(exp_dir, selected_record.artifact_manifest)
+    eval_threshold = (
+        selected_record.validation_report.threshold
+        if selected_record.validation_report is not None
+        else effective_config.objective.threshold
+    )
     y_test_prob = predict_positive_probabilities(verified_pipeline, split.X_test)
-    return compute_binary_metrics(
+    test_report = compute_binary_metrics(
         split.y_test.tolist(),
         y_test_prob,
         split="test",
         positive_class=str(effective_config.dataset.positive_class),
-        threshold=effective_config.objective.threshold,
+        threshold=eval_threshold,
     )
+
+    raw_seed = selected_record.config_snapshot.get("seed")
+    sel_seed = (
+        raw_seed
+        if isinstance(raw_seed, int) and not isinstance(raw_seed, bool)
+        else effective_config.execution.seed
+    )
+    diagnostics_report = build_validation_diagnostics(
+        verified_pipeline,
+        split.X_val,
+        split.y_val,
+        experiment_id=selected_record.experiment_id,
+        model_family=selected_record.model_family or "unknown",
+        objective=effective_config.objective,
+        positive_class=str(effective_config.dataset.positive_class),
+        threshold_used=eval_threshold,
+        seed=sel_seed,
+        n_jobs=effective_config.execution.n_jobs,
+    )
+    atomic_write_json(exp_dir / "diagnostics.json", diagnostics_report)
+    return test_report, diagnostics_report
 
 
 def _mirror_to_mlflow(
@@ -699,7 +747,7 @@ def run_experiment_suite(
         mlflow_adapter=mlflow_adapter,
     )
 
-    final_test_report = _evaluate_selected_on_test(
+    final_test_report, selected_diagnostics = _evaluate_selected_and_diagnose(
         selection.selected_experiment_id,
         final_records,
         suite_dir,
@@ -731,4 +779,77 @@ def run_experiment_suite(
         warnings=all_warnings,
         dataset_profile=dataset_profile,
         hpo_summaries=hpo_summaries,
+        selected_diagnostics=selected_diagnostics,
     )
+
+
+def diagnose_experiment(
+    suite_dir: Path,
+    experiment_id: str,
+    *,
+    data_override: Path | None = None,
+) -> EvaluationDiagnosticsReport:
+    """Run validation-only Phase 5 evaluation and failure diagnostics for a tracked experiment."""
+    suite_path = Path(suite_dir).resolve()
+    if not suite_path.is_dir():
+        raise PersistenceError(f"Suite directory not found: '{suite_path}'.")
+    if (
+        not isinstance(experiment_id, str)
+        or not experiment_id.strip()
+        or "/" in experiment_id
+        or "\\" in experiment_id
+        or ".." in experiment_id
+    ):
+        raise PersistenceError(f"Invalid experiment_id: {experiment_id!r}.")
+
+    cfg_path = suite_path / "config_snapshot.yaml"
+    if not cfg_path.is_file():
+        raise PersistenceError(f"Missing config_snapshot.yaml in '{suite_path}'.")
+    run_config = load_run_config_from_yaml(cfg_path.read_text(encoding="utf-8"))
+
+    exp_dir = suite_path / "experiments" / experiment_id
+    record = load_experiment_record(exp_dir / "experiment.json")
+    if record.artifact_manifest is None:
+        raise PersistenceError(
+            f"Experiment '{experiment_id}' (status={record.status.value}) has no artifact."
+        )
+
+    if data_override is not None:
+        ds_cfg = run_config.dataset.model_copy(update={"path": str(Path(data_override).resolve())})
+        loaded = load_and_validate_dataset(ds_cfg, base_dir=None)
+    else:
+        loaded = load_and_validate_dataset(run_config.dataset, base_dir=suite_path)
+
+    split = create_dataset_split(loaded, run_config.split)
+    manifest = load_artifact_manifest(exp_dir)
+    if manifest != record.artifact_manifest:
+        raise ArtifactIntegrityError(
+            f"Artifact manifest mismatch for '{experiment_id}' during diagnostics."
+        )
+    pipeline = load_verified_model_artifact(exp_dir, manifest)
+
+    threshold_used = (
+        record.validation_report.threshold
+        if record.validation_report is not None
+        else run_config.objective.threshold
+    )
+    raw_seed = record.config_snapshot.get("seed")
+    seed = (
+        raw_seed
+        if isinstance(raw_seed, int) and not isinstance(raw_seed, bool)
+        else run_config.execution.seed
+    )
+    report = build_validation_diagnostics(
+        pipeline,
+        split.X_val,
+        split.y_val,
+        experiment_id=record.experiment_id,
+        model_family=record.model_family or "unknown",
+        objective=run_config.objective,
+        positive_class=str(run_config.dataset.positive_class),
+        threshold_used=threshold_used,
+        seed=seed,
+        n_jobs=run_config.execution.n_jobs,
+    )
+    atomic_write_json(exp_dir / "diagnostics.json", report)
+    return report
