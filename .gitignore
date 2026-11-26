@@ -1,0 +1,39 @@
+# Virtual environments & Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Test & lint caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local NeuroForge run outputs & artifacts
+runs/
+artifacts/
+mlruns/
+mlartifacts/
+*.db
+*.sqlite
+*.sqlite3
+*.joblib
+*.pkl
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

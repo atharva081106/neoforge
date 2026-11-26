@@ -1,0 +1,176 @@
+# NeuroForge — Decision Log
+
+This file tracks significant architectural and engineering decisions. Proposed decisions are not final until the owner approves them.
+
+## D-001 — Evidence-grounded deterministic core
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Deterministic code is authoritative for data validation, training, metrics, benchmarking, constraints, lifecycle, artifact integrity, and model selection. LLMs propose and explain but cannot fabricate or override results.
+
+**Rationale:** Reliability, reproducibility, auditability, and interview defensibility.
+
+## D-002 — Modular monolith first
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Begin as a modular monolith. Defer microservices, distributed workers, Kubernetes, and event-driven infrastructure.
+
+**Rationale:** Lower operational complexity; easier local development, testing, debugging, and explanation. Split only when a concrete need is demonstrated.
+
+## D-003 — Narrow initial ML scope
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Begin with tabular binary classification and a limited model registry.
+
+**Rationale:** Enables a complete verified vertical slice without expanding across vision, NLP, time series, and deep learning.
+
+## D-004 — Local-first, CPU-capable
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Initial core must function locally and on CPU. GPU use is optional and runtime-detected.
+
+**Rationale:** User hardware/environment constraints (16 GB RAM Windows laptop; no verified CUDA runtime detected in Phase 0) and reduced dependence on paid cloud services.
+
+## D-005 — CLI before UI
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Build and verify the ML engine before API/dashboard development.
+
+**Rationale:** A dashboard should visualize working capabilities, not substitute for them.
+
+## D-006 — Agent framework deferred
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Implement deterministic workflow first. Introduce LangGraph when stateful branching, retries, and human checkpoints justify it.
+
+**Rationale:** Avoid framework-driven architecture and preserve testability.
+
+## D-007 — Protected final test set
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Test data is not used for tuning, threshold optimization, agent planning, or repeated selection.
+
+**Rationale:** Avoid optimistic evaluation and data contamination.
+
+## D-008 — Constraint-based selection
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Candidate feasibility is determined deterministically from measured results. No-feasible-candidate is a valid outcome; constraints are never silently relaxed.
+
+**Rationale:** Engineering objectives require explicit trade-offs and trustworthy selection.
+
+## D-009 — Serial execution initially
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Initial experiment execution concurrency is one.
+
+**Rationale:** Resource safety and reproducibility on a 16 GB RAM laptop.
+
+## D-010 — Python 3.11.x isolated `uv` environment
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Use Python 3.11.x in an isolated `.venv` managed by `uv`. Do not use or modify the global Python installation.
+
+**Rationale:** Satisfies the Python 3.11+ baseline, avoids global Python 3.10.11 site-package conflicts, and ensures clean dependency isolation.
+
+## D-011 — Phase 1 JSON + filesystem persistence
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Phase 1 uses local structured JSON experiment records, local model artifacts, manifests, and SHA-256 integrity verification. Defer SQLite and MLflow to Phase 3. Ensure JSON writes are atomic and records include schema versions.
+
+**Rationale:** Keeps Phase 1 focused on the deterministic ML core while preserving immutability, inspectability, and crash-safe persistence.
+
+## D-012 — Configurable stratified 70/15/15 split with structural guardrails
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Use 70/15/15 stratified random splitting as the default for suitable binary-classification datasets, with configurable ratios, strategy, and seed. Do not assume random splitting is appropriate for temporal or grouped datasets. Validate minimum class counts and fail clearly when splitting is invalid.
+
+**Rationale:** Ensures reproducible train/val/test partitions while preventing silent misapplication of random splits or crashing on tiny/imbalanced classes.
+
+## D-013 — Explicit target, positive class, threshold, and null-metric policy
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Require explicit `target` and `positive_class` definition. Use threshold `0.5` as the initial default. Undefined metrics must be represented as `null` (`None`) with an explanation, never fabricated as `0.0`. Record metric definitions, thresholds, and evaluation partition.
+
+**Rationale:** Prevents silent positive-class inversion, metric misinterpretation, or falsified zero values on edge-case inputs.
+
+## D-014 — Conservative local resource guardrails
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Begin conservatively for the 16 GB RAM Windows system. Initial concurrency is `1`. CPU thread limits (`n_jobs`) are configurable and default conservatively (e.g., `2`). Dataset size/row limits are configurable (do not treat 250 MB CSV as automatically safe). Warn on high-cardinality categorical features and memory-intensive transformations.
+
+**Rationale:** Prevents OOM/CPU thrashing during local CSV ingestion and one-hot encoding.
+
+## D-015 — Standardized model interface with model-specific preprocessing
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Use a standardized model interface (`Pipeline` contract) while allowing model-specific preprocessing pipelines. Do not force all models through a universal preprocessing pipeline when input requirements differ (e.g., `LogisticRegression` scaling/encoding vs. `HistGradientBoostingClassifier` native missing-value/categorical handling).
+
+**Rationale:** Avoids degrading tree/boosting models with unnecessary scaling or blowing up dimensionality with universal one-hot encoding.
+
+## D-016 — Phase 1 predictive-only constraint selection boundary
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Phase 1 supports basic deterministic constraint-aware selection using predictive metrics only (filtering infeasible candidates and ranking feasible candidates by a documented policy). Advanced multi-objective optimization, Pareto frontiers, deployment latency constraints, model size constraints, and generalized engineering trade-offs remain in Phases 7–8.
+
+**Rationale:** Resolves the spec-vs-roadmap scope contradiction and delivers an end-to-end constraint-aware vertical slice in Phase 1 without premature benchmarking complexity.
+
+## D-017 — Test-set protection and post-selection final evaluation
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Training data is used for fitting; validation data is used for candidate comparison and selection. The test partition remains protected from iterative optimization. Only after the experiment suite and selection policy are finalized is the single selected candidate evaluated on the test set for final reporting. In future agentic phases, test-set results must not be exposed as feedback to the experiment-planning agent.
+
+**Rationale:** Preserves an unbiased final evaluation estimate and prevents test-set leakage across candidates or agent iterations.
+
+## D-018 — Trusted local `joblib` artifacts with integrity verification
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Phase 1 uses `joblib` for trusted locally generated artifacts, with SHA-256 hash verification and experiment-manifest checks before loading. Explicitly document that SHA-256 hashes verify integrity (detecting tampering/corruption) but do not make arbitrary untrusted `pickle`/`joblib` files safe to load.
+
+**Rationale:** Balances Phase 1 simplicity and scikit-learn compatibility with honest security boundaries; `skops` or portable formats will be evaluated in Phase 9.
+
+## D-019 — Explicit split strategy declaration
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** The user must be able to explicitly specify the split strategy. The platform must not silently assume random splitting is valid for temporal, group-dependent, spatial, or otherwise structured datasets.
+
+**Rationale:** Prevents silent data leakage on structured datasets.
+
+## D-020 — Bounded serial local execution model
+
+**Status:** Accepted (Phase 0)
+
+**Decision:** Phase 1 is a bounded, serial, local execution system. No distributed workers, Celery, Redis, or concurrent orchestration.
+
+**Rationale:** Matches local hardware, simplifies debugging/reproducibility, and prevents premature infrastructure complexity.
+
+## Decision Template
+
+### ID / Title
+### Status
+Proposed / Accepted / Superseded
+
+### Context
+### Options considered
+### Decision
+### Rationale
+### Consequences
+### Revisit trigger
