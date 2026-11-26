@@ -258,6 +258,9 @@ class ExperimentRecord(BaseModel):
     artifact_manifest: ArtifactManifest | None = None
     error: ErrorRecord | None = None
     duration_seconds: float | None = Field(default=None, ge=0.0)
+    preprocessing_summary: dict[str, Any] = Field(default_factory=dict)
+    logs: list[str] = Field(default_factory=list)
+    tracking_warnings: list[str] = Field(default_factory=list)
 
     @field_validator("schema_version")
     @classmethod

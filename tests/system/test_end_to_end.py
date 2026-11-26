@@ -22,6 +22,7 @@ from neuroforge.domain import (
     ExecutionConfig,
     ExperimentStatus,
     ObjectiveConfig,
+    PersistenceError,
     RunConfig,
     SplitConfig,
     TrainingError,
@@ -29,6 +30,7 @@ from neuroforge.domain import (
 )
 from neuroforge.ml import train_baseline_model as real_train_baseline_model
 from neuroforge.storage import (
+    TrackingDatabase,
     load_artifact_manifest,
     load_experiment_record,
     load_suite_summary,
@@ -358,3 +360,59 @@ def test_end_to_end_winner_evaluates_test_once_and_subprocess_cli_works(
     assert proc.returncode == 0, proc.stderr
     assert "Final Test Evaluation (split=test" in proc.stdout
     assert len(list(replay_dir.glob("suite_*"))) == 1
+
+
+def test_end_to_end_sqlite_tracking_logs_and_mlflow_failure_handling(tmp_path: Path) -> None:
+    out_dir = tmp_path / "tracked"
+    db_path = tmp_path / "custom_tracking.db"
+    config = RunConfig(
+        dataset=DatasetConfig(path=str(FIXTURE_CSV), target="churn", positive_class="yes"),
+        split=SplitConfig(
+            strategy="stratified_random",
+            train_ratio=0.70,
+            val_ratio=0.15,
+            test_ratio=0.15,
+            seed=42,
+            acknowledge_iid=True,
+        ),
+        objective=ObjectiveConfig(metric="recall", direction="maximize", threshold=0.5),
+        execution=ExecutionConfig(
+            models=["logistic_regression"],
+            seed=42,
+            concurrency=1,
+            n_jobs=1,
+            output_dir=str(out_dir),
+            tracking_db_path=str(db_path),
+            mlflow_tracking_uri="sqlite:///unused_by_failing_adapter.db",
+            mlflow_strict=False,
+        ),
+    )
+
+    class _FailingAdapter:
+        def log_experiment(self, *args: Any, **kwargs: Any) -> str:
+            raise PersistenceError("Simulated MLflow backend offline.")
+
+    output = run_experiment_suite(config, mlflow_adapter=_FailingAdapter())  # type: ignore[arg-type]
+    assert db_path.is_file()
+    assert any("MLflow tracking failed" in w for w in output.warnings)
+
+    exp = output.experiments[0]
+    exp_dir = output.suite_dir / "experiments" / exp.experiment_id
+    assert (exp_dir / "execution.log").is_file()
+    assert exp.preprocessing_summary["model_family"] == "logistic_regression"
+    assert len(exp.logs) >= 5
+    assert any("Simulated MLflow backend offline" in w for w in exp.tracking_warnings)
+
+    db = TrackingDatabase(db_path)
+    reconstructed_summary = db.reconstruct_suite_summary(output.summary.suite_id)
+    assert reconstructed_summary == output.summary
+    reconstructed_exp = db.get_experiment(output.summary.suite_id, exp.experiment_id)
+    assert reconstructed_exp == exp
+
+    strict_cfg = config.model_copy(
+        update={
+            "execution": config.execution.model_copy(update={"mlflow_strict": True}),
+        }
+    )
+    with pytest.raises(PersistenceError, match="MLflow tracking failed"):
+        run_experiment_suite(strict_cfg, mlflow_adapter=_FailingAdapter())  # type: ignore[arg-type]

@@ -3,7 +3,7 @@
 import math
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,7 @@ class TrainedModelResult:
     model_family: str
     resolved_params: dict[str, Any]
     duration_seconds: float
+    preprocessing_summary: dict[str, Any] = field(default_factory=dict)
 
 
 def _is_bool_like(value: Any) -> bool:
@@ -121,12 +122,21 @@ def train_baseline_model(
 
         raw_params = estimator.get_params(deep=False)
         resolved_params = {str(key): _to_json_safe(val) for key, val in raw_params.items()}
+        preprocessing_summary = {
+            "model_family": model_family,
+            "numeric_columns": list(spec.numeric_columns),
+            "boolean_columns": list(spec.boolean_columns),
+            "categorical_columns": list(spec.categorical_columns),
+            "categorical_output_indices": list(spec.categorical_output_indices),
+            "transformers": [name for name, _, _ in spec.transformer.transformers],
+        }
 
         return TrainedModelResult(
             pipeline=pipeline,
             model_family=model_family,
             resolved_params=resolved_params,
             duration_seconds=duration_seconds,
+            preprocessing_summary=preprocessing_summary,
         )
     except TrainingError:
         raise

@@ -20,6 +20,7 @@ from neuroforge.data import (
     profile_dataset,
 )
 from neuroforge.domain import (
+    SELECTION_POLICY,
     ArtifactIntegrityError,
     ConfigValidationError,
     DatasetProfileReport,
@@ -27,6 +28,7 @@ from neuroforge.domain import (
     EvaluationReport,
     ExperimentRecord,
     ExperimentStatus,
+    PersistenceError,
     RunConfig,
     SelectionResult,
     StateTransition,
@@ -38,6 +40,8 @@ from neuroforge.domain import (
 )
 from neuroforge.ml import predict_positive_probabilities, train_baseline_model
 from neuroforge.storage import (
+    MLflowTrackingAdapter,
+    TrackingDatabase,
     atomic_write_json,
     atomic_write_text,
     collect_package_versions,
@@ -152,6 +156,31 @@ def _generate_suite_id() -> str:
     return f"suite_{stamp}_{uuid.uuid4().hex[:8]}"
 
 
+def _append_log(record: ExperimentRecord, message: str) -> None:
+    """Append a UTC-timestamped log line to record.logs."""
+    stamp = datetime.now(UTC).isoformat()
+    record.logs.append(f"[{stamp}] {message}")
+
+
+def _persist_experiment_state(
+    exp_dir: Path,
+    record: ExperimentRecord,
+    *,
+    tracking_db: TrackingDatabase | None,
+    primary_metric: str,
+) -> None:
+    """Atomically write experiment.json, execution.log, and update SQLite tracking."""
+    save_experiment_record(exp_dir, record)
+    log_text = "\n".join(record.logs) + ("\n" if record.logs else "")
+    atomic_write_text(exp_dir / "execution.log", log_text)
+    if tracking_db is not None:
+        tracking_db.upsert_experiment(
+            record,
+            experiment_dir=exp_dir,
+            primary_metric=primary_metric,
+        )
+
+
 def _execute_single_candidate(
     *,
     suite_id: str,
@@ -163,6 +192,7 @@ def _execute_single_candidate(
     environment: dict[str, str],
     package_versions: dict[str, str],
     exp_dir: Path,
+    tracking_db: TrackingDatabase | None,
 ) -> ExperimentRecord:
     """Run lifecycle, training, artifact persistence, and validation eval for one candidate."""
     created_at = datetime.now(UTC).isoformat()
@@ -171,6 +201,7 @@ def _execute_single_candidate(
         "model_family": model_family,
         "run_config": effective_config.model_dump(mode="json"),
         "resolved_params": None,
+        "preprocessing": None,
     }
     record = ExperimentRecord(
         experiment_id=experiment_id,
@@ -189,6 +220,7 @@ def _execute_single_candidate(
         split_metadata=split.metadata,
         environment=dict(environment),
     )
+    _append_log(record, f"CREATED experiment '{experiment_id}' for model '{model_family}'.")
 
     record = transition_experiment(
         record,
@@ -200,14 +232,34 @@ def _execute_single_candidate(
         ExperimentStatus.QUEUED,
         reason="Queued for serial execution (concurrency=1)",
     )
-    save_experiment_record(exp_dir, record)
+    _append_log(
+        record,
+        f"VALIDATED & QUEUED (dataset_sha256={loaded.fingerprint.sha256[:12]}, "
+        f"split_seed={split.metadata.seed}, train_size={split.metadata.train_size}).",
+    )
+    _persist_experiment_state(
+        exp_dir,
+        record,
+        tracking_db=tracking_db,
+        primary_metric=effective_config.objective.metric,
+    )
 
     record = transition_experiment(
         record,
         ExperimentStatus.RUNNING,
         reason=f"Training baseline model '{model_family}'",
     )
-    save_experiment_record(exp_dir, record)
+    _append_log(
+        record,
+        f"RUNNING training on CPU (seed={effective_config.execution.seed}, "
+        f"n_jobs={effective_config.execution.n_jobs}).",
+    )
+    _persist_experiment_state(
+        exp_dir,
+        record,
+        tracking_db=tracking_db,
+        primary_metric=effective_config.objective.metric,
+    )
 
     attempt_start = time.perf_counter()
     try:
@@ -219,7 +271,16 @@ def _execute_single_candidate(
             n_jobs=effective_config.execution.n_jobs,
         )
         record.config_snapshot["resolved_params"] = trained.resolved_params
+        record.config_snapshot["preprocessing"] = trained.preprocessing_summary
+        record.preprocessing_summary = dict(trained.preprocessing_summary)
         record.duration_seconds = trained.duration_seconds
+        _append_log(
+            record,
+            f"Trained '{model_family}' in {trained.duration_seconds:.4f}s "
+            f"(numeric={len(trained.preprocessing_summary.get('numeric_columns', []))}, "
+            f"bool={len(trained.preprocessing_summary.get('boolean_columns', []))}, "
+            f"cat={len(trained.preprocessing_summary.get('categorical_columns', []))}).",
+        )
 
         artifact_manifest = save_model_artifact(
             trained.pipeline,
@@ -233,6 +294,11 @@ def _execute_single_candidate(
             record,
             ExperimentStatus.COMPLETED,
             reason="Training finished and model artifact persisted with SHA-256 manifest",
+        )
+        _append_log(
+            record,
+            f"COMPLETED artifact saved ({artifact_manifest.relative_path}, "
+            f"sha256={artifact_manifest.sha256[:12]}, bytes={artifact_manifest.size_bytes}).",
         )
 
         # D-017: candidate evaluation uses validation split only; test split remains isolated.
@@ -254,6 +320,17 @@ def _execute_single_candidate(
             ExperimentStatus.EVALUATED,
             reason="Validation metrics and constraints evaluated",
         )
+        primary_val = val_report.metrics.get(effective_config.objective.metric)
+        primary_str = (
+            f"{primary_val.value:.6g}"
+            if primary_val and primary_val.value is not None
+            else "null"
+        )
+        _append_log(
+            record,
+            f"EVALUATED on validation: {effective_config.objective.metric}={primary_str}, "
+            f"feasible={record.feasible}.",
+        )
     except Exception as exc:
         if record.duration_seconds is None:
             record.duration_seconds = max(0.0, time.perf_counter() - attempt_start)
@@ -268,8 +345,14 @@ def _execute_single_candidate(
             ExperimentStatus.FAILED,
             reason=f"{type(exc).__name__}: {error_msg}",
         )
+        _append_log(record, f"FAILED ({type(exc).__name__}: {error_msg}).")
 
-    save_experiment_record(exp_dir, record)
+    _persist_experiment_state(
+        exp_dir,
+        record,
+        tracking_db=tracking_db,
+        primary_metric=effective_config.objective.metric,
+    )
     return record
 
 
@@ -277,6 +360,9 @@ def _finalize_candidate_selection(
     records: list[ExperimentRecord],
     selection: SelectionResult,
     suite_dir: Path,
+    *,
+    tracking_db: TrackingDatabase | None,
+    primary_metric: str,
 ) -> list[ExperimentRecord]:
     """Transition EVALUATED records to SELECTED or REJECTED and persist updates atomically."""
     final_records: list[ExperimentRecord] = []
@@ -294,6 +380,7 @@ def _finalize_candidate_selection(
                 ExperimentStatus.SELECTED,
                 reason=selection.reason,
             )
+            _append_log(updated, f"SELECTED: {selection.reason}")
         else:
             reject_reason = selection.rejected_candidates.get(record.experiment_id)
             if reject_reason is None:
@@ -306,9 +393,15 @@ def _finalize_candidate_selection(
                 ExperimentStatus.REJECTED,
                 reason=reject_reason,
             )
+            _append_log(updated, f"REJECTED: {reject_reason}")
 
         exp_dir = suite_dir / "experiments" / updated.experiment_id
-        save_experiment_record(exp_dir, updated)
+        _persist_experiment_state(
+            exp_dir,
+            updated,
+            tracking_db=tracking_db,
+            primary_metric=primary_metric,
+        )
         final_records.append(updated)
 
     return final_records
@@ -350,14 +443,77 @@ def _evaluate_selected_on_test(
     )
 
 
+def _mirror_to_mlflow(
+    records: list[ExperimentRecord],
+    *,
+    suite_dir: Path,
+    effective_config: RunConfig,
+    tracking_db: TrackingDatabase,
+    mlflow_adapter: MLflowTrackingAdapter | None,
+) -> tuple[list[ExperimentRecord], list[str]]:
+    """Mirror finalized experiment records to optional MLflow adapter without losing local truth."""
+    tracking_uri = effective_config.execution.mlflow_tracking_uri
+    if mlflow_adapter is None and tracking_uri is None:
+        return records, []
+
+    warnings_out: list[str] = []
+    adapter: MLflowTrackingAdapter | None = mlflow_adapter
+    if adapter is None and tracking_uri is not None:
+        try:
+            adapter = MLflowTrackingAdapter(tracking_uri=tracking_uri)
+        except PersistenceError as exc:
+            if effective_config.execution.mlflow_strict:
+                raise
+            warnings_out.append(f"MLflow initialization skipped: {exc}")
+
+    updated_records: list[ExperimentRecord] = []
+    for record in records:
+        exp_dir = suite_dir / "experiments" / record.experiment_id
+        updated = record.model_copy(deep=True)
+        if adapter is None:
+            updated.tracking_warnings.extend(warnings_out)
+            _persist_experiment_state(
+                exp_dir,
+                updated,
+                tracking_db=tracking_db,
+                primary_metric=effective_config.objective.metric,
+            )
+            updated_records.append(updated)
+            continue
+
+        try:
+            run_id = adapter.log_experiment(updated, experiment_dir=exp_dir, suite_dir=suite_dir)
+            _append_log(updated, f"Mirrored experiment to MLflow (run_id={run_id}).")
+        except Exception as exc:
+            if effective_config.execution.mlflow_strict:
+                raise PersistenceError(
+                    f"MLflow tracking failed for '{updated.experiment_id}': {exc}"
+                ) from exc
+            msg = f"MLflow tracking failed for '{updated.experiment_id}': {exc}"
+            warnings_out.append(msg)
+            updated.tracking_warnings.append(msg)
+            _append_log(updated, f"WARNING: {msg}")
+
+        _persist_experiment_state(
+            exp_dir,
+            updated,
+            tracking_db=tracking_db,
+            primary_metric=effective_config.objective.metric,
+        )
+        updated_records.append(updated)
+
+    return updated_records, warnings_out
+
+
 def run_experiment_suite(
     config: RunConfig,
     *,
     data_path: Path | None = None,
     config_base_dir: Path | None = None,
     output_dir: Path | None = None,
+    mlflow_adapter: MLflowTrackingAdapter | None = None,
 ) -> SuiteExecutionOutput:
-    """Execute a bounded serial Phase 1 experiment suite with protected test evaluation."""
+    """Execute a bounded serial experiment suite with tracking and protected test evaluation."""
     if not isinstance(config, RunConfig):
         raise ConfigValidationError(f"Expected RunConfig; got {type(config).__name__}.")
 
@@ -386,6 +542,31 @@ def run_experiment_suite(
     atomic_write_text(suite_dir / "config_snapshot.yaml", config_snapshot_yaml)
     atomic_write_json(suite_dir / "dataset_profile.json", dataset_profile)
 
+    tracking_db_path = (
+        Path(effective_config.execution.tracking_db_path).resolve()
+        if effective_config.execution.tracking_db_path is not None
+        else resolved_output_dir / "neuroforge.db"
+    )
+    tracking_db = TrackingDatabase(tracking_db_path)
+    created_at_utc = datetime.now(UTC).isoformat()
+    initial_summary = SuiteSummary(
+        suite_id=suite_id,
+        created_at_utc=created_at_utc,
+        selection=SelectionResult(
+            policy=SELECTION_POLICY,
+            reason="Suite execution in progress",
+        ),
+        final_test_report=None,
+    )
+    tracking_db.upsert_suite(
+        initial_summary,
+        suite_dir=suite_dir,
+        dataset_fingerprint=loaded.fingerprint,
+        objective_metric=effective_config.objective.metric,
+        objective_direction=effective_config.objective.direction,
+        config_snapshot_yaml=config_snapshot_yaml,
+    )
+
     package_versions = collect_package_versions()
     environment = _collect_environment_metadata(package_versions)
 
@@ -403,11 +584,26 @@ def run_experiment_suite(
             environment=environment,
             package_versions=package_versions,
             exp_dir=exp_dir,
+            tracking_db=tracking_db,
         )
         candidate_records.append(record)
 
     selection = select_candidate(candidate_records, effective_config.objective)
-    final_records = _finalize_candidate_selection(candidate_records, selection, suite_dir)
+    final_records = _finalize_candidate_selection(
+        candidate_records,
+        selection,
+        suite_dir,
+        tracking_db=tracking_db,
+        primary_metric=effective_config.objective.metric,
+    )
+    final_records, mlflow_warnings = _mirror_to_mlflow(
+        final_records,
+        suite_dir=suite_dir,
+        effective_config=effective_config,
+        tracking_db=tracking_db,
+        mlflow_adapter=mlflow_adapter,
+    )
+
     final_test_report = _evaluate_selected_on_test(
         selection.selected_experiment_id,
         final_records,
@@ -418,16 +614,25 @@ def run_experiment_suite(
 
     summary = SuiteSummary(
         suite_id=suite_id,
-        created_at_utc=datetime.now(UTC).isoformat(),
+        created_at_utc=created_at_utc,
         selection=selection,
         final_test_report=final_test_report,
     )
     save_suite_summary(suite_dir, summary)
+    tracking_db.upsert_suite(
+        summary,
+        suite_dir=suite_dir,
+        dataset_fingerprint=loaded.fingerprint,
+        objective_metric=effective_config.objective.metric,
+        objective_direction=effective_config.objective.direction,
+        config_snapshot_yaml=config_snapshot_yaml,
+    )
 
+    all_warnings = list(loaded.warnings) + list(dict.fromkeys(mlflow_warnings))
     return SuiteExecutionOutput(
         suite_dir=suite_dir,
         summary=summary,
         experiments=final_records,
-        warnings=list(loaded.warnings),
+        warnings=all_warnings,
         dataset_profile=dataset_profile,
     )

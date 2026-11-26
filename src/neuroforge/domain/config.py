@@ -271,6 +271,9 @@ class ExecutionConfig(BaseModel):
     concurrency: NonBoolInt = 1
     n_jobs: NonBoolInt = 2
     output_dir: StrictStr = "runs"
+    tracking_db_path: StrictStr | None = None
+    mlflow_tracking_uri: StrictStr | None = None
+    mlflow_strict: StrictBool = False
 
     @field_validator("models")
     @classmethod
@@ -312,6 +315,13 @@ class ExecutionConfig(BaseModel):
     @classmethod
     def _validate_output_dir(cls, value: str) -> str:
         return _require_non_empty_str(value, "execution.output_dir")
+
+    @field_validator("tracking_db_path", "mlflow_tracking_uri")
+    @classmethod
+    def _validate_optional_non_empty(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _require_non_empty_str(value, "execution tracking setting")
 
 
 class RunConfig(BaseModel):

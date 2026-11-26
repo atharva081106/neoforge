@@ -172,6 +172,16 @@ This file tracks significant architectural and engineering decisions. Proposed d
 
 **Revisit trigger:** If a future phase introduces fixed multi-table relational pipeline contracts where declarative `pandera.DataFrameSchema` reuse across modules reduces code.
 
+## D-022 — Authoritative SQLite + JSON tracking with optional MLflow mirror
+
+**Status:** Accepted (Phase 3)
+
+**Decision:** Use Python's standard-library `sqlite3` (WAL mode) alongside atomic JSON/manifest files as NeuroForge's authoritative local experiment tracking index, and implement MLflow integration as an optional mirror adapter (`mlflow-skinny`, normalizing Windows `sqlite:///C:/...` paths) controlled via `execution.mlflow_tracking_uri`.
+
+**Rationale:** Avoids forcing a heavy tracking server/database dependency stack (`flask`, `alembic`, `pyarrow`) on local CPU users just for branding, ensures experiments remain 100% queryable and reconstructable offline with zero external services, and handles MLflow tracking failures explicitly without corrupting or losing authoritative records.
+
+**Revisit trigger:** Multi-user remote tracking server deployment in later phases.
+
 ## Decision Template
 
 ### ID / Title

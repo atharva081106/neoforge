@@ -72,8 +72,11 @@ def test_cli_help() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "neuroforge" in result.stdout.lower()
+    assert "history" in result.stdout
     assert "profile" in result.stdout
+    assert "reproduce" in result.stdout
     assert "run" in result.stdout
+    assert "show" in result.stdout
     assert "version" in result.stdout
 
 
@@ -254,3 +257,42 @@ def test_cli_profile_invalid_target_exits_nonzero(tmp_path: Path) -> None:
     )
     assert res.exit_code == 1
     assert "DatasetValidationError" in res.output
+
+
+def test_cli_history_show_and_reproduce_workflow(tmp_path: Path) -> None:
+    out_dir = tmp_path / "tracked_runs"
+    empty_hist = runner.invoke(app, ["history", "--output-dir", str(out_dir)])
+    assert empty_hist.exit_code == 0
+    assert "No tracking database found" in empty_hist.output
+
+    cfg_path = tmp_path / "run.yaml"
+    _write_sample_config(cfg_path, dataset_path=str(FIXTURE_CSV))
+    run_res = runner.invoke(
+        app,
+        ["run", "--config", str(cfg_path), "--output-dir", str(out_dir)],
+    )
+    assert run_res.exit_code == 0, run_res.output
+
+    hist_res = runner.invoke(app, ["history", "--output-dir", str(out_dir)])
+    assert hist_res.exit_code == 0, hist_res.output
+    assert "Suites (1 shown" in hist_res.output
+
+    suite_dir = next(out_dir.glob("suite_*"))
+    show_res = runner.invoke(app, ["show", suite_dir.name, "--output-dir", str(out_dir)])
+    assert show_res.exit_code == 0, show_res.output
+    assert suite_dir.name in show_res.output
+    assert "preprocessing=" in show_res.output
+
+    repro_res = runner.invoke(
+        app,
+        ["reproduce", str(suite_dir), "exp_001_logistic_regression"],
+    )
+    assert repro_res.exit_code == 0, repro_res.output
+    assert "Reproducible:              True" in repro_res.output
+
+    missing_show = runner.invoke(
+        app,
+        ["show", "suite_missing", "--output-dir", str(out_dir)],
+    )
+    assert missing_show.exit_code == 1
+    assert "not found" in missing_show.output.lower()

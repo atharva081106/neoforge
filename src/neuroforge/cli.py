@@ -6,7 +6,7 @@ from pathlib import Path
 import typer
 
 from neuroforge import __version__
-from neuroforge.app import SuiteExecutionOutput, run_experiment_suite
+from neuroforge.app import SuiteExecutionOutput, reproduce_experiment, run_experiment_suite
 from neuroforge.data import load_and_validate_dataset, profile_dataset
 from neuroforge.domain import (
     DatasetConfig,
@@ -19,7 +19,7 @@ from neuroforge.domain import (
     load_run_config_from_yaml,
 )
 from neuroforge.domain.experiment import DEFAULT_ARTIFACT_TRUST_NOTICE
-from neuroforge.storage import atomic_write_json
+from neuroforge.storage import TrackingDatabase, atomic_write_json
 
 app = typer.Typer(
     name="neuroforge",
@@ -311,3 +311,171 @@ def run_cmd(
         raise typer.Exit(code=1) from exc
 
     _echo_suite_summary(output, primary_metric=run_config.objective.metric)
+
+
+def _resolve_tracking_db(output_dir: Path, db: Path | None) -> Path:
+    return db.resolve() if db is not None else (output_dir.resolve() / "neuroforge.db")
+
+
+@app.command("history")
+def history_cmd(
+    output_dir: Path = typer.Option(
+        Path("runs"),
+        "--output-dir",
+        help="Root runs directory containing neuroforge.db.",
+    ),
+    db: Path | None = typer.Option(
+        None,
+        "--db",
+        help="Optional explicit path to SQLite tracking database.",
+    ),
+    limit: int = typer.Option(20, "--limit", min=1, max=200, help="Maximum suites to list."),
+) -> None:
+    """List recorded NeuroForge suites from the local SQLite tracking index."""
+    db_path = _resolve_tracking_db(output_dir, db)
+    if not db_path.is_file():
+        typer.echo(f"No tracking database found at '{db_path}'.")
+        return
+
+    try:
+        tracking_db = TrackingDatabase(db_path)
+        suites = tracking_db.list_suites(limit=limit)
+    except NeuroForgeError as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    if not suites:
+        typer.echo(f"Tracking DB ({db_path}) contains 0 suites.")
+        return
+
+    typer.echo(f"Suites ({len(suites)} shown, db={db_path}):")
+    for suite in suites:
+        winner = suite.selected_model_family or "None"
+        test_val = (
+            f"{suite.test_primary_metric:.4f}" if suite.test_primary_metric is not None else "n/a"
+        )
+        typer.echo(
+            f"  - {suite.suite_id} | {suite.created_at_utc} | "
+            f"dataset={suite.dataset_sha256[:12]} | exps={suite.experiment_count} | "
+            f"winner={winner} | test_{suite.objective_metric}={test_val}"
+        )
+
+
+@app.command("show")
+def show_cmd(
+    suite_id: str = typer.Argument(..., help="Suite identifier to reconstruct and inspect."),
+    output_dir: Path = typer.Option(
+        Path("runs"),
+        "--output-dir",
+        help="Root runs directory containing neuroforge.db.",
+    ),
+    db: Path | None = typer.Option(
+        None,
+        "--db",
+        help="Optional explicit path to SQLite tracking database.",
+    ),
+) -> None:
+    """Inspect a tracked suite and reconstruct experiment provenance from SQLite."""
+    db_path = _resolve_tracking_db(output_dir, db)
+    if not db_path.is_file():
+        typer.echo(f"Error: Tracking database not found at '{db_path}'.", err=True)
+        raise typer.Exit(code=1)
+
+    try:
+        tracking_db = TrackingDatabase(db_path)
+        suite = tracking_db.get_suite(suite_id)
+        if suite is None:
+            typer.echo(f"Error: Suite '{suite_id}' not found in '{db_path}'.", err=True)
+            raise typer.Exit(code=1)
+        summary = tracking_db.reconstruct_suite_summary(suite_id)
+        experiments = tracking_db.list_experiments(suite_id=suite_id)
+    except NeuroForgeError as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Suite ID:        {suite.suite_id}")
+    typer.echo(f"Suite Dir:       {suite.suite_dir}")
+    typer.echo(f"Created At:      {suite.created_at_utc}")
+    typer.echo(
+        f"Dataset:         {suite.dataset_path} "
+        f"({suite.dataset_num_rows} rows x {suite.dataset_num_columns} cols)"
+    )
+    typer.echo(f"Dataset SHA-256: {suite.dataset_sha256}")
+    typer.echo(f"Objective:       {suite.objective_direction} {suite.objective_metric}")
+    typer.echo(f"Experiments ({len(experiments)}):")
+    for entry in experiments:
+        record = tracking_db.get_experiment(suite_id, entry.experiment_id)
+        metric_str = (
+            f"{entry.primary_metric_value:.4f}"
+            if entry.primary_metric_value is not None
+            else "null"
+        )
+        sha_str = entry.artifact_sha256[:12] if entry.artifact_sha256 else "none"
+        dur_str = f"{entry.duration_seconds:.3f}s" if entry.duration_seconds is not None else "n/a"
+        typer.echo(
+            f"  - {entry.experiment_id} [{entry.status.value}] model={entry.model_family} | "
+            f"{entry.primary_metric_name}={metric_str}, feasible={entry.feasible}, "
+            f"duration={dur_str}, artifact={sha_str}"
+        )
+        if record is not None and record.preprocessing_summary:
+            typer.echo(f"      preprocessing={record.preprocessing_summary}")
+        if record is not None and record.tracking_warnings:
+            typer.echo(f"      tracking_warnings={record.tracking_warnings}")
+
+    if summary is not None:
+        typer.echo(
+            f"Selection:       {summary.selection.selected_experiment_id or 'None'} "
+            f"({summary.selection.reason})"
+        )
+        _echo_test_evaluation(summary.final_test_report)
+
+
+@app.command("reproduce")
+def reproduce_cmd(
+    suite_dir: Path = typer.Argument(..., help="Path to the persisted suite directory."),
+    experiment_id: str = typer.Argument(..., help="Experiment ID inside the suite."),
+    retrain: bool = typer.Option(
+        True,
+        "--retrain/--no-retrain",
+        help="Retrain from config_snapshot and verify reproduced metrics match.",
+    ),
+    data: Path | None = typer.Option(
+        None,
+        "--data",
+        help="Optional override path to the dataset CSV.",
+    ),
+    tolerance: float = typer.Option(
+        1e-9,
+        "--tolerance",
+        min=0.0,
+        help="Maximum allowed absolute difference for numeric metric verification.",
+    ),
+) -> None:
+    """Verify dataset/split/artifact integrity and reproduce a tracked experiment."""
+    try:
+        result = reproduce_experiment(
+            suite_dir,
+            experiment_id,
+            retrain=retrain,
+            data_override=data,
+            tolerance=tolerance,
+        )
+    except (NeuroForgeError, ValueError) as exc:
+        typer.echo(f"Error ({type(exc).__name__}): {exc}", err=True)
+        raise typer.Exit(code=1) from exc
+
+    typer.echo(f"Suite ID:                  {result.suite_id}")
+    typer.echo(f"Experiment ID:             {result.experiment_id} ({result.model_family})")
+    typer.echo(f"Dataset SHA-256 Matched:   {result.dataset_sha256_matched}")
+    typer.echo(f"Split Metadata Matched:    {result.split_matched}")
+    typer.echo(f"Artifact Verified:         {result.artifact_verified}")
+    typer.echo(f"Validation Metrics Match:  {result.validation_metrics_matched}")
+    typer.echo(f"Max Metric Diff (Loaded):  {result.max_metric_diff}")
+    typer.echo(f"Retrained Metrics Match:   {result.retrained_metrics_matched}")
+    typer.echo(f"Max Metric Diff (Retrain): {result.retrained_max_metric_diff}")
+    typer.echo(f"Reproducible:              {result.reproducible}")
+    for detail in result.details:
+        typer.echo(f"  - {detail}")
+
+    if not result.reproducible:
+        raise typer.Exit(code=1)

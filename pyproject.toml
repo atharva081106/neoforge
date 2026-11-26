@@ -19,6 +19,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+tracking = [
+    "mlflow-skinny>=2.16,<4.0",
+    "sqlalchemy>=2.0,<3.0",
+    "alembic>=1.13,<2.0",
+    "sqlparse>=0.5,<1.0",
+]
 dev = [
     "pytest>=8.0",
     "ruff>=0.6",
